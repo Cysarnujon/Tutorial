@@ -1,6 +1,7 @@
 package com.nexus.tutorial
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -14,7 +15,31 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Tutoriais, progresso e histórico salvos só no aparelho (SharedPreferences + JSON). */
+/** Dados carregados de uma vez, fora da thread principal. */
+data class LoadedData(
+    val tutorials: MutableList<Tutorial>,
+    val aiPlans: MutableList<CoursePlan>,
+    val done: MutableSet<String>,
+    /** Aviso para mostrar ao usuário (recuperação/corrupção), ou null. */
+    val notice: String?
+)
+
+/** Conteúdo de um arquivo de backup exportado/importado pelo app. */
+data class BackupData(
+    val tutorials: List<Tutorial>,
+    val aiPlans: List<CoursePlan>,
+    val done: Set<String>,
+    val history: List<String>
+)
+
+/**
+ * Tutoriais, progresso e histórico salvos só no aparelho
+ * (SharedPreferences + JSON), com cópia de reserva de cada JSON:
+ * antes de sobrescrever, o principal íntegro vira reserva; se o
+ * principal corromper, a reserva é restaurada com aviso — nunca
+ * zera tudo em silêncio. Principal e reserva corrompidos são
+ * guardados à parte (chaves *_corrompido) em vez de apagados.
+ */
 object TutorialStore {
     private const val PREFS = "tutorialai"
 
@@ -24,51 +49,95 @@ object TutorialStore {
     // perde e a tela não trava esperando JSON.
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    fun loadTutorials(ctx: Context): MutableList<Tutorial> {
-        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tutorials", null)
-        if (raw.isNullOrEmpty()) return mutableListOf(TutorialLogic.sampleTutorial())
-        return try {
-            val arr = JSONArray(raw); val out = mutableListOf<Tutorial>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i); val chs = mutableListOf<TutorialChapter>()
-                val ca = o.optJSONArray("chapters") ?: JSONArray()
-                for (j in 0 until ca.length()) {
-                    val c = ca.getJSONObject(j); val steps = mutableListOf<TutorialStep>()
-                    val sa = c.optJSONArray("steps") ?: JSONArray()
-                    for (k in 0 until sa.length()) {
-                        val s = sa.getJSONObject(k)
-                        steps += TutorialStep(s.optString("text"), s.optString("command").ifEmpty { null })
-                    }
-                    chs += TutorialChapter(c.optString("title"), c.optInt("start"), steps,
-                        c.optBoolean("skip", TutorialLogic.isSkipChapterTitle(c.optString("title"))),
-                        c.optInt("end", -1))
-                }
-                // "topic"/"branchTitle" não existem nos salvos antigos: viram ""
-                // e o lugar na árvore é achado pelo título, sem perder nada.
-                out += Tutorial(o.optString("id"), o.optString("title"), o.optString("videoId"), chs,
-                    o.optString("topic"), o.optString("courseId"),
-                    o.optString("branchTitle"),
-                    o.optString("moduleTitle"), o.optString("lessonTitle"),
-                    o.optString("topicsSource"))
-            }
-            if (out.isEmpty()) mutableListOf(TutorialLogic.sampleTutorial())
-            else out.map {
-                // Exemplo salvo por versão antiga: sem vídeo ou com o vídeo que
-                // deu erro 152-4 no aparelho -> troca pelo vídeo atual do exemplo.
-                if (it.id == "exemplo-node-express" &&
-                    (it.videoId.isEmpty() || it.videoId == "Ck6jeo-aKPU"))
-                    it.copy(videoId = TutorialLogic.sampleTutorial().videoId) else it
-            }.toMutableList()
-        } catch (e: Exception) { mutableListOf(TutorialLogic.sampleTutorial()) }
-    }
+    private fun prefs(ctx: Context): SharedPreferences =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun saveTutorials(ctx: Context, list: List<Tutorial>) {
-        val snapshot = list.toList()
+    /**
+     * Leitura inicial completa FORA da thread principal (JSON grande
+     * não trava a abertura). [onLoaded] é chamado na thread da fila;
+     * quem chama volta para a tela.
+     */
+    fun loadAllAsync(ctx: Context, onLoaded: (LoadedData) -> Unit) {
         val appCtx = ctx.applicationContext
-        io.execute { saveTutorialsNow(appCtx, snapshot) }
+        io.execute {
+            val notices = mutableListOf<String>()
+            val tutorials = loadTutorials(appCtx, notices)
+            val plans = loadAiPlans(appCtx, notices)
+            val done = doneSet(appCtx)
+            onLoaded(LoadedData(tutorials, plans, done,
+                notices.takeIf { it.isNotEmpty() }?.joinToString("\n")))
+        }
     }
 
-    private fun saveTutorialsNow(ctx: Context, list: List<Tutorial>) {
+    // ---------- Tutoriais ----------
+
+    fun loadTutorials(ctx: Context): MutableList<Tutorial> =
+        loadTutorials(ctx, mutableListOf())
+
+    private fun loadTutorials(ctx: Context,
+                              notices: MutableList<String>): MutableList<Tutorial> {
+        val prefs = prefs(ctx)
+        val result = DataRecovery.choose(
+            prefs.getString("tutorials", null),
+            prefs.getString("tutorials_backup", null)) { parseTutorialsJson(it) }
+        return when (result.source) {
+            DataRecovery.Source.PRIMARY -> result.value!!.toMutableList()
+            DataRecovery.Source.BACKUP -> {
+                // Restaura a reserva como principal, sem tocar na reserva.
+                prefs.edit().putString("tutorials",
+                    prefs.getString("tutorials_backup", null)).commit()
+                notices += "Os dados principais estavam corrompidos e foram " +
+                    "restaurados da cópia de reserva. Nada foi perdido."
+                result.value!!.toMutableList()
+            }
+            DataRecovery.Source.EMPTY ->
+                mutableListOf(TutorialLogic.sampleTutorial())
+            DataRecovery.Source.BOTH_CORRUPT -> {
+                preserveCorrupt(prefs, "tutorials")
+                notices += "Não consegui ler seus tutoriais salvos nem a cópia " +
+                    "de reserva. O arquivo corrompido foi guardado no aparelho " +
+                    "(não foi apagado). Importe um backup se tiver um."
+                mutableListOf(TutorialLogic.sampleTutorial())
+            }
+        }
+    }
+
+    /** null = JSON corrompido/ilegível. Lista vazia também é corrupção. */
+    internal fun parseTutorialsJson(raw: String): List<Tutorial>? = try {
+        val arr = JSONArray(raw); val out = mutableListOf<Tutorial>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i); val chs = mutableListOf<TutorialChapter>()
+            val ca = o.optJSONArray("chapters") ?: JSONArray()
+            for (j in 0 until ca.length()) {
+                val c = ca.getJSONObject(j); val steps = mutableListOf<TutorialStep>()
+                val sa = c.optJSONArray("steps") ?: JSONArray()
+                for (k in 0 until sa.length()) {
+                    val s = sa.getJSONObject(k)
+                    steps += TutorialStep(s.optString("text"),
+                        s.optString("command").ifEmpty { null })
+                }
+                chs += TutorialChapter(c.optString("title"), c.optInt("start"), steps,
+                    c.optBoolean("skip", TutorialLogic.isSkipChapterTitle(c.optString("title"))),
+                    c.optInt("end", -1))
+            }
+            // "topic"/"branchTitle" não existem nos salvos antigos: viram ""
+            // e o lugar na árvore é achado pelo título, sem perder nada.
+            out += Tutorial(o.optString("id"), o.optString("title"), o.optString("videoId"), chs,
+                o.optString("topic"), o.optString("courseId"),
+                o.optString("branchTitle"),
+                o.optString("moduleTitle"), o.optString("lessonTitle"),
+                o.optString("topicsSource"))
+        }
+        if (out.isEmpty()) null else out.map {
+            // Exemplo salvo por versão antiga: sem vídeo ou com o vídeo que
+            // deu erro 152-4 no aparelho -> troca pelo vídeo atual do exemplo.
+            if (it.id == "exemplo-node-express" &&
+                (it.videoId.isEmpty() || it.videoId == "Ck6jeo-aKPU"))
+                it.copy(videoId = TutorialLogic.sampleTutorial().videoId) else it
+        }
+    } catch (e: Exception) { null }
+
+    internal fun tutorialsToJson(list: List<Tutorial>): JSONArray {
         val arr = JSONArray()
         for (t in list) {
             val o = JSONObject().put("id", t.id).put("title", t.title).put("videoId", t.videoId)
@@ -81,31 +150,98 @@ object TutorialStore {
                 val co = JSONObject().put("title", c.title).put("start", c.startSeconds)
                     .put("skip", c.skip).put("end", c.endSeconds)
                 val sa = JSONArray()
-                for (s in c.steps) sa.put(JSONObject().put("text", s.text).put("command", s.command ?: ""))
+                for (s in c.steps) sa.put(JSONObject().put("text", s.text)
+                    .put("command", s.command ?: ""))
                 ca.put(co.put("steps", sa))
             }
             arr.put(o.put("chapters", ca))
         }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("tutorials", arr.toString()).apply()
+        return arr
     }
 
-    fun doneSet(ctx: Context): MutableSet<String> =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet("done", emptySet())!!.toMutableSet()
+    fun saveTutorials(ctx: Context, list: List<Tutorial>) {
+        val snapshot = list.toList()
+        val appCtx = ctx.applicationContext
+        io.execute { saveTutorialsNow(appCtx, snapshot) }
+    }
+
+    private fun saveTutorialsNow(ctx: Context, list: List<Tutorial>) {
+        writeWithBackup(prefs(ctx), "tutorials", tutorialsToJson(list).toString()) {
+            parseTutorialsJson(it)
+        }
+    }
+
+    /**
+     * Grava [newRaw] em [key] guardando antes o principal atual íntegro
+     * como reserva ([key]_backup). Principal corrompido não contamina a
+     * reserva boa. commit() na fila: escrita durável e na ordem.
+     */
+    private fun <T> writeWithBackup(prefs: SharedPreferences, key: String,
+                                    newRaw: String, parse: (String) -> T?) {
+        val current = prefs.getString(key, null)
+        val editor = prefs.edit()
+        if (DataRecovery.shouldRotateBackup(current, newRaw, parse))
+            editor.putString(key + "_backup", current)
+        editor.putString(key, newRaw).commit()
+    }
+
+    /** Guarda o texto corrompido à parte, uma vez, em vez de apagar. */
+    private fun preserveCorrupt(prefs: SharedPreferences, key: String) {
+        val editor = prefs.edit()
+        var changed = false
+        for (suffix in listOf("", "_backup")) {
+            val raw = prefs.getString(key + suffix, null)
+            val dest = key + suffix + "_corrompido"
+            if (!raw.isNullOrBlank() && prefs.getString(dest, null) == null) {
+                editor.putString(dest, raw); changed = true
+            }
+        }
+        if (changed) editor.commit()
+    }
+
+    // ---------- Concluído / histórico ----------
+
+    fun doneSet(ctx: Context): MutableSet<String> {
+        val prefs = prefs(ctx)
+        val primary = prefs.getStringSet("done", null)
+        if (primary != null) return primary.toMutableSet()
+        // Principal sumiu mas a reserva existe: restaura dela.
+        val backup = prefs.getStringSet("done_backup", null)
+        if (backup != null) {
+            prefs.edit().putStringSet("done", backup).commit()
+            return backup.toMutableSet()
+        }
+        return mutableSetOf()
+    }
 
     fun saveDone(ctx: Context, done: Set<String>) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putStringSet("done", done).apply()
+        val snapshot = done.toSet()
+        val appCtx = ctx.applicationContext
+        io.execute {
+            val prefs = prefs(appCtx)
+            val current = prefs.getStringSet("done", null)
+            val editor = prefs.edit()
+            if (current != null && current != snapshot)
+                editor.putStringSet("done_backup", current)
+            editor.putStringSet("done", snapshot).commit()
+        }
     }
 
     fun history(ctx: Context): MutableList<String> {
-        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("history", "") ?: ""
+        val raw = prefs(ctx).getString("history", "") ?: ""
         return raw.lines().filter { it.isNotBlank() }.toMutableList()
     }
 
     fun addHistory(ctx: Context, entry: String) {
-        val h = history(ctx); h.add(0, entry)
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("history", h.take(50).joinToString("\n")).apply()
+        val appCtx = ctx.applicationContext
+        io.execute {
+            val h = history(appCtx); h.add(0, entry)
+            prefs(appCtx).edit()
+                .putString("history", h.take(50).joinToString("\n")).commit()
+        }
     }
+
+    // ---------- Hierarquias de curso da IA ----------
 
     /**
      * Árvores de curso geradas pela IA, guardadas para reusar/expandir no
@@ -113,31 +249,56 @@ object TutorialStore {
      * vira ramo sem título e a migração põe os módulos no ramo certo da
      * árvore do assunto maior, sem perder vídeo/capítulos/concluído.
      */
-    fun loadAiPlans(ctx: Context): MutableList<CoursePlan> {
-        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("ai_courses", null)
-        if (raw.isNullOrEmpty()) return mutableListOf()
-        return try {
-            val arr = JSONArray(raw); val out = mutableListOf<CoursePlan>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val match = mutableListOf<String>()
-                val ka = o.optJSONArray("matchKeywords") ?: JSONArray()
-                for (n in 0 until ka.length()) match += ka.optString(n)
-                val branchesArray = o.optJSONArray("branches")
-                val branches = if (branchesArray != null) {
-                    (0 until branchesArray.length()).map {
-                        branchFromJson(branchesArray.getJSONObject(it))
-                    }
-                } else {
-                    listOf(PlannedBranch("",
-                        modules = modulesFromJson(o.optJSONArray("modules"))))
-                }
-                out += CoursePlan(o.optString("id"), o.optString("title"), match, branches)
+    fun loadAiPlans(ctx: Context): MutableList<CoursePlan> =
+        loadAiPlans(ctx, mutableListOf())
+
+    private fun loadAiPlans(ctx: Context,
+                            notices: MutableList<String>): MutableList<CoursePlan> {
+        val prefs = prefs(ctx)
+        val result = DataRecovery.choose(
+            prefs.getString("ai_courses", null),
+            prefs.getString("ai_courses_backup", null)) { parseAiPlansJson(it) }
+        return when (result.source) {
+            DataRecovery.Source.PRIMARY -> result.value!!.toMutableList()
+            DataRecovery.Source.BACKUP -> {
+                prefs.edit().putString("ai_courses",
+                    prefs.getString("ai_courses_backup", null)).commit()
+                notices += "A estrutura de cursos estava corrompida e foi " +
+                    "restaurada da cópia de reserva."
+                result.value!!.toMutableList()
             }
-            out
-        } catch (e: Exception) { mutableListOf() }
+            DataRecovery.Source.EMPTY -> mutableListOf()
+            DataRecovery.Source.BOTH_CORRUPT -> {
+                preserveCorrupt(prefs, "ai_courses")
+                notices += "Não consegui ler a estrutura de cursos salva nem a " +
+                    "reserva. O arquivo corrompido foi guardado no aparelho; " +
+                    "os cursos serão remontados a partir dos vídeos salvos."
+                mutableListOf()
+            }
+        }
     }
+
+    /** null = corrompido. "[]" é válido aqui: nenhum curso da IA ainda. */
+    internal fun parseAiPlansJson(raw: String): List<CoursePlan>? = try {
+        val arr = JSONArray(raw); val out = mutableListOf<CoursePlan>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val match = mutableListOf<String>()
+            val ka = o.optJSONArray("matchKeywords") ?: JSONArray()
+            for (n in 0 until ka.length()) match += ka.optString(n)
+            val branchesArray = o.optJSONArray("branches")
+            val branches = if (branchesArray != null) {
+                (0 until branchesArray.length()).map {
+                    branchFromJson(branchesArray.getJSONObject(it))
+                }
+            } else {
+                listOf(PlannedBranch("",
+                    modules = modulesFromJson(o.optJSONArray("modules"))))
+            }
+            out += CoursePlan(o.optString("id"), o.optString("title"), match, branches)
+        }
+        out
+    } catch (e: Exception) { null }
 
     private fun modulesFromJson(ma: JSONArray?): List<PlannedModule> {
         if (ma == null) return emptyList()
@@ -188,13 +349,7 @@ object TutorialStore {
             .put("children", ca)
     }
 
-    fun saveAiPlans(ctx: Context, plans: List<CoursePlan>) {
-        val snapshot = plans.toList()
-        val appCtx = ctx.applicationContext
-        io.execute { saveAiPlansNow(appCtx, snapshot) }
-    }
-
-    private fun saveAiPlansNow(ctx: Context, plans: List<CoursePlan>) {
+    internal fun aiPlansToJson(plans: List<CoursePlan>): JSONArray {
         val arr = JSONArray()
         for (p in plans) {
             val ba = JSONArray()
@@ -203,8 +358,86 @@ object TutorialStore {
                 .put("matchKeywords", JSONArray(p.matchKeywords))
                 .put("branches", ba))
         }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("ai_courses", arr.toString()).apply()
+        return arr
+    }
+
+    fun saveAiPlans(ctx: Context, plans: List<CoursePlan>) {
+        val snapshot = plans.toList()
+        val appCtx = ctx.applicationContext
+        io.execute { saveAiPlansNow(appCtx, snapshot) }
+    }
+
+    private fun saveAiPlansNow(ctx: Context, plans: List<CoursePlan>) {
+        writeWithBackup(prefs(ctx), "ai_courses", aiPlansToJson(plans).toString()) {
+            parseAiPlansJson(it)
+        }
+    }
+
+    // ---------- Exportar / importar backup ----------
+
+    /**
+     * Arquivo de backup (JSON) com tutoriais, cursos, concluído e
+     * histórico. A chave de IA NÃO entra: ela é criptografada com chave
+     * deste aparelho e não funcionaria em outro.
+     */
+    fun exportBackupJson(tutorials: List<Tutorial>, plans: List<CoursePlan>,
+                         done: Set<String>, history: List<String>): String =
+        JSONObject()
+            .put("app", "TutorialAI")
+            .put("format", 1)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("tutorials", tutorialsToJson(tutorials))
+            .put("aiCourses", aiPlansToJson(plans))
+            .put("done", JSONArray(done.toList()))
+            .put("history", JSONArray(history))
+            .toString(2)
+
+    /** null = arquivo inválido/corrompido: nada é importado. */
+    fun parseBackupJson(raw: String): BackupData? = try {
+        val o = JSONObject(raw)
+        if (o.optString("app") != "TutorialAI") null
+        else {
+            val tutorialsArr = o.optJSONArray("tutorials")
+            val tutorials = if (tutorialsArr == null || tutorialsArr.length() == 0)
+                emptyList() else parseTutorialsJson(tutorialsArr.toString())
+            val plans = parseAiPlansJson(
+                o.optJSONArray("aiCourses")?.toString() ?: "[]")
+            if (tutorials == null || plans == null) null
+            else {
+                val doneArr = o.optJSONArray("done") ?: JSONArray()
+                val histArr = o.optJSONArray("history") ?: JSONArray()
+                BackupData(tutorials, plans,
+                    (0 until doneArr.length()).map { doneArr.optString(it) }
+                        .filter { it.isNotBlank() }.toSet(),
+                    (0 until histArr.length()).map { histArr.optString(it) }
+                        .filter { it.isNotBlank() })
+            }
+        }
+    } catch (e: Exception) { null }
+
+    /**
+     * Grava o estado importado/mesclado. As gravações passam pela
+     * reserva automática: o estado anterior íntegro vira cópia de
+     * reserva antes de ser substituído.
+     */
+    fun saveImported(ctx: Context, tutorials: List<Tutorial>,
+                     plans: List<CoursePlan>, done: Set<String>,
+                     history: List<String>) {
+        val appCtx = ctx.applicationContext
+        val t = tutorials.toList(); val p = plans.toList()
+        val d = done.toSet(); val h = history.toList()
+        io.execute {
+            saveTutorialsNow(appCtx, t)
+            saveAiPlansNow(appCtx, p)
+            val prefs = prefs(appCtx)
+            val currentDone = prefs.getStringSet("done", null)
+            val editor = prefs.edit()
+            if (currentDone != null && currentDone != d)
+                editor.putStringSet("done_backup", currentDone)
+            editor.putStringSet("done", d)
+                .putString("history", h.take(50).joinToString("\n"))
+                .commit()
+        }
     }
 }
 

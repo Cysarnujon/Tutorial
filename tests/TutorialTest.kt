@@ -953,4 +953,69 @@ class TutorialTest {
         assertTrue(prompt.contains("ACAO:"))
         assertTrue(prompt.contains("mapear uma categoria"))
     }
+
+    @Test fun corruptedPrimaryRecoversFromBackup() {
+        // Principal corrompido, reserva boa: recupera da reserva e avisa.
+        val parse: (String) -> List<String>? = { raw ->
+            if (raw.startsWith("ok:")) listOf(raw.removePrefix("ok:")) else null
+        }
+        val recovered = DataRecovery.choose("{quebrado", "ok:curso", parse)
+        assertEquals(DataRecovery.Source.BACKUP, recovered.source)
+        assertEquals(listOf("curso"), recovered.value)
+        assertTrue(recovered.recoveredFromBackup)
+        // Principal bom manda, reserva nem é olhada.
+        val primary = DataRecovery.choose("ok:principal", "{quebrado", parse)
+        assertEquals(DataRecovery.Source.PRIMARY, primary.source)
+        assertEquals(listOf("principal"), primary.value)
+        // Primeiro uso: vazio não é corrupção.
+        assertEquals(DataRecovery.Source.EMPTY,
+            DataRecovery.choose(null, "", parse).source)
+        // Os dois corrompidos: avisa, não inventa valor.
+        val both = DataRecovery.choose("{a", "{b", parse)
+        assertEquals(DataRecovery.Source.BOTH_CORRUPT, both.source)
+        assertNull(both.value)
+        assertTrue(both.bothCorrupt)
+    }
+
+    @Test fun backupRotationNeverContaminatesGoodReserve() {
+        val parse: (String) -> String? = { if (it.startsWith("ok")) it else null }
+        // Principal íntegro vira reserva antes de sobrescrever.
+        assertTrue(DataRecovery.shouldRotateBackup("ok:velho", "ok:novo", parse))
+        // Principal corrompido NÃO sobrescreve a reserva boa.
+        assertFalse(DataRecovery.shouldRotateBackup("{quebrado", "ok:novo", parse))
+        // Sem mudança ou sem principal: nada a rotacionar.
+        assertFalse(DataRecovery.shouldRotateBackup("ok:igual", "ok:igual", parse))
+        assertFalse(DataRecovery.shouldRotateBackup(null, "ok:novo", parse))
+    }
+
+    @Test fun corruptedJsonParsesToNullNotEmpty() {
+        assertNull(TutorialStore.parseTutorialsJson("{quebrado"))
+        assertNull(TutorialStore.parseTutorialsJson("[]"))
+        assertNull(TutorialStore.parseTutorialsJson("nao e json"))
+        assertNull(TutorialStore.parseAiPlansJson("{quebrado"))
+        assertEquals(0, TutorialStore.parseAiPlansJson("[]")!!.size)
+        assertNull(TutorialStore.parseBackupJson("{quebrado"))
+        assertNull(TutorialStore.parseBackupJson(
+            "{\"app\":\"Outro\",\"tutorials\":[]}"))
+    }
+
+    @Test fun backupExportImportRoundTripAndMergeKeepsEverything() {
+        val sample = TutorialLogic.sampleTutorial()
+        val json = TutorialStore.exportBackupJson(
+            listOf(sample), emptyList(), setOf("aula-1"), listOf("pergunta"))
+        val back = TutorialStore.parseBackupJson(json)
+        assertNotNull(back)
+        assertEquals(sample.id, back!!.tutorials[0].id)
+        assertEquals(sample.chapters.size, back.tutorials[0].chapters.size)
+        assertEquals(setOf("aula-1"), back.done)
+        assertEquals(listOf("pergunta"), back.history)
+        // Mesclar: importado vence no mesmo id, só-local não some.
+        val localOnly = sample.copy(id = "local", title = "Só local")
+        val importedNewer = sample.copy(title = "Versão do backup")
+        val merged = DataRecovery.mergeTutorials(
+            listOf(sample, localOnly), listOf(importedNewer))
+        assertEquals(2, merged.size)
+        assertEquals("Versão do backup", merged.first { it.id == sample.id }.title)
+        assertTrue(merged.any { it.id == "local" })
+    }
 }

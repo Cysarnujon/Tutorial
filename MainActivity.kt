@@ -38,15 +38,19 @@ class MainActivity : Activity() {
     private val textMain = Color.parseColor("#E8EEF7")
     private val textMuted = Color.parseColor("#9AA8BE")
 
-    private lateinit var tutorials: MutableList<Tutorial>
+    // Começam vazios e são preenchidos pela leitura inicial em segundo
+    // plano: ler o JSON grande na thread principal travava a abertura.
+    private var tutorials: MutableList<Tutorial> = mutableListOf()
     /** Hierarquias de curso geradas pela IA e guardadas no aparelho. */
-    private lateinit var aiPlans: MutableList<CoursePlan>
+    private var aiPlans: MutableList<CoursePlan> = mutableListOf()
+    private var dataLoaded = false
+    private var historyCache: MutableList<String> = mutableListOf()
     /** Vídeo gerando tópicos agora (tela mostra o aviso, sem travar). */
     private var generatingTopicsId: String? = null
     /** Geração automática tentada nesta sessão, para não gastar cota em loop. */
     private val aiAttemptedIds = mutableSetOf<String>()
     private var current: Tutorial? = null
-    private lateinit var done: MutableSet<String>
+    private var done: MutableSet<String> = mutableSetOf()
     private val expanded = mutableSetOf<Int>()
     private lateinit var webView: WebView
     private lateinit var playerFallback: LinearLayout
@@ -91,14 +95,35 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tutorials = TutorialStore.loadTutorials(this)
-        aiPlans = TutorialStore.loadAiPlans(this)
-        done = TutorialStore.doneSet(this)
         // Abre na tela inicial; resultado só depois da pesquisa. A
-        // migração/fusão da árvore (211+ aulas) roda fora da thread
-        // principal: antes ela travava a abertura do app.
+        // leitura inicial do JSON e a migração/fusão da árvore (211+
+        // aulas) rodam fora da thread principal: antes travavam a
+        // abertura do app. Se o JSON principal estiver corrompido, a
+        // cópia de reserva é restaurada e o aviso aparece aqui.
         showHome()
-        scheduleMigration(tutorials.toList(), aiPlans.toList())
+        TutorialStore.loadAllAsync(this) { loaded ->
+            runOnUiThread {
+                tutorials = loaded.tutorials
+                aiPlans = loaded.aiPlans
+                done = loaded.done
+                historyCache = TutorialStore.history(this)
+                dataLoaded = true
+                if (loaded.notice != null) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Dados recuperados")
+                        .setMessage(loaded.notice)
+                        .setPositiveButton("Entendi", null).show()
+                }
+                scheduleMigration(tutorials.toList(), aiPlans.toList())
+            }
+        }
+    }
+
+    /** Ações que usam os dados salvos esperam a leitura inicial terminar. */
+    private fun dataReady(): Boolean {
+        if (dataLoaded) return true
+        toast("Carregando seus dados salvos, um instante...")
+        return false
     }
 
     /**
@@ -252,8 +277,14 @@ class MainActivity : Activity() {
 
     private fun showProfileMenu() {
         AlertDialog.Builder(this).setTitle("TutorialAI")
-            .setItems(arrayOf("Meus cursos", "Adicionar tutorial", "IA do chatbot")) { _, which ->
-                when (which) { 0 -> showCourses(fromResult = false); 1 -> showAddTutorial(); else -> showAiSettings() }
+            .setItems(arrayOf("Meus cursos", "Adicionar tutorial", "IA do chatbot",
+                "Backup dos dados")) { _, which ->
+                when (which) {
+                    0 -> showCourses(fromResult = false)
+                    1 -> showAddTutorial()
+                    2 -> showAiSettings()
+                    else -> showBackupMenu()
+                }
             }.setNegativeButton("Fechar", null).show()
     }
 
@@ -403,6 +434,7 @@ class MainActivity : Activity() {
 
     /** Pesquisa da tela inicial: link/salvo abre o player; texto novo vai direto aos vídeos. */
     private fun search(raw: String) {
+        if (!dataReady()) return
         when (val decision = TutorialLogic.decideSearch(tutorials, raw)) {
             is SearchDecision.Empty -> {
                 // Aviso claro na tela (não só toast) e teclado aberto no campo.
@@ -890,11 +922,13 @@ class MainActivity : Activity() {
             menu.add("Adicionar tutorial")
             menu.add("Editar capítulos")
             menu.add("IA do chatbot")
+            menu.add("Backup dos dados")
             setOnMenuItemClickListener { item ->
                 when (item.title.toString()) {
                     "Meus cursos" -> showCourses(fromResult = true)
                     "Adicionar tutorial" -> showAddTutorial()
                     "Editar capítulos" -> showEditChapters()
+                    "Backup dos dados" -> showBackupMenu()
                     else -> showAiSettings()
                 }
                 true
@@ -1294,6 +1328,7 @@ class MainActivity : Activity() {
         hideKeyboard(questionField)
         questionField.setText("")
         addChat("Você", q)
+        historyCache.add(0, "${t.title} — $q")
         TutorialStore.addHistory(this, "${t.title} — $q")
         val provider = AiKeyStore.provider(this)
         val key = AiKeyStore.loadKey(this, provider)
@@ -1330,6 +1365,12 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == RESULT_OK && data?.data != null &&
+            (requestCode == 1001 || requestCode == 1002)) {
+            if (requestCode == 1001) writeBackupTo(data.data!!)
+            else readBackupFrom(data.data!!)
+            return
+        }
         if (requestCode == 42 && resultCode == RESULT_OK) {
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!text.isNullOrEmpty()) {
@@ -1414,6 +1455,7 @@ class MainActivity : Activity() {
      * pesquisa pelo nome dela.
      */
     private fun showCourses(fromResult: Boolean) {
+        if (!dataReady()) return
         onHome = false
         onSearchResults = false
         onAiAssistant = false
@@ -1856,6 +1898,7 @@ class MainActivity : Activity() {
      * categoria, montar curso, gerar tópicos, pesquisar, abrir aula).
      */
     private fun showAiAssistant() {
+        if (!dataReady()) return
         aiReturnToResult = !onHome && current != null && !onCourses
         onHome = false
         onCourses = false
@@ -2143,10 +2186,106 @@ class MainActivity : Activity() {
     }
 
     private fun showHistory() {
-        val h = TutorialStore.history(this)
+        val h = historyCache
         AlertDialog.Builder(this).setTitle("Histórico de perguntas")
             .setMessage(if (h.isEmpty()) "Nenhuma pergunta ainda." else h.joinToString("\n\n"))
             .setPositiveButton("Fechar", null).show()
+    }
+
+    /**
+     * Backup dos dados: exportar gera um arquivo JSON (tutoriais,
+     * cursos, concluído, histórico) para guardar onde quiser; importar
+     * mescla ou substitui sem apagar o estado anterior (ele vira a
+     * cópia de reserva automática). A chave de IA não vai no arquivo:
+     * ela é criptografada com chave deste aparelho.
+     */
+    private fun showBackupMenu() {
+        if (!dataReady()) return
+        AlertDialog.Builder(this).setTitle("Backup dos dados")
+            .setMessage("Exportar salva um arquivo com seus tutoriais, cursos, " +
+                "aulas concluídas e histórico. Importar lê esse arquivo de volta. " +
+                "A chave de IA não entra no backup (fica só neste aparelho).")
+            .setItems(arrayOf("Exportar backup", "Importar backup")) { _, which ->
+                if (which == 0) {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, "tutorialai-backup.json")
+                    }
+                    try { startActivityForResult(intent, 1001) }
+                    catch (e: Exception) { toast("Não consegui abrir o seletor de arquivos.") }
+                } else {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    try { startActivityForResult(intent, 1002) }
+                    catch (e: Exception) { toast("Não consegui abrir o seletor de arquivos.") }
+                }
+            }.setNegativeButton("Fechar", null).show()
+    }
+
+    private fun writeBackupTo(uri: Uri) {
+        val json = TutorialStore.exportBackupJson(
+            tutorials.toList(), aiPlans.toList(), done.toSet(), historyCache.toList())
+        Thread {
+            val ok = try {
+                contentResolver.openOutputStream(uri)?.use {
+                    it.write(json.toByteArray(Charsets.UTF_8))
+                } != null
+            } catch (e: Exception) { false }
+            runOnUiThread {
+                toast(if (ok) "Backup exportado: ${tutorials.size} tutoriais e " +
+                    "${aiPlans.size} cursos salvos no arquivo."
+                else "Não consegui gravar o arquivo de backup.")
+            }
+        }.start()
+    }
+
+    private fun readBackupFrom(uri: Uri) {
+        Thread {
+            val raw = try {
+                contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+            } catch (e: Exception) { null }
+            val backup = raw?.let { TutorialStore.parseBackupJson(it) }
+            runOnUiThread {
+                if (backup == null) {
+                    toast("Esse arquivo não é um backup válido do TutorialAI. " +
+                        "Nada foi alterado.")
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this).setTitle("Importar backup")
+                    .setMessage("O arquivo tem ${backup.tutorials.size} tutoriais, " +
+                        "${backup.aiPlans.size} cursos e ${backup.done.size} aulas " +
+                        "concluídas.\n\nMesclar junta com o que já está no app " +
+                        "sem perder nada. Substituir troca tudo pelo backup " +
+                        "(o estado atual vira a cópia de reserva).")
+                    .setPositiveButton("Mesclar") { _, _ -> applyBackup(backup, merge = true) }
+                    .setNeutralButton("Substituir tudo") { _, _ -> applyBackup(backup, merge = false) }
+                    .setNegativeButton("Cancelar", null).show()
+            }
+        }.start()
+    }
+
+    private fun applyBackup(backup: BackupData, merge: Boolean) {
+        if (merge) {
+            tutorials = DataRecovery.mergeTutorials(tutorials, backup.tutorials)
+                .toMutableList()
+            aiPlans = DataRecovery.mergePlans(aiPlans, backup.aiPlans).toMutableList()
+            done = (done + backup.done).toMutableSet()
+            historyCache = (backup.history + historyCache).distinct()
+                .take(50).toMutableList()
+        } else {
+            tutorials = backup.tutorials.toMutableList()
+            aiPlans = backup.aiPlans.toMutableList()
+            done = backup.done.toMutableSet()
+            historyCache = backup.history.take(50).toMutableList()
+        }
+        current = null
+        TutorialStore.saveImported(this, tutorials, aiPlans, done, historyCache)
+        scheduleMigration(tutorials.toList(), aiPlans.toList())
+        toast("Backup importado: ${tutorials.size} tutoriais e ${aiPlans.size} cursos.")
+        showHome()
     }
 
     private fun showAiSettings() {

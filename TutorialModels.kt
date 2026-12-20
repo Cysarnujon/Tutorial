@@ -2774,3 +2774,71 @@ object AiAssistantLogic {
                 else insertCategoryModule(emptyList(), path.drop(1), module))
     }
 }
+
+/**
+ * Proteção dos dados salvos (JSON principal + cópia de reserva).
+ * Lógica pura, sem Android, para testar corrupção/recuperação.
+ *
+ * Regras: principal íntegro manda; principal corrompido cai para a
+ * reserva e avisa (nunca zera em silêncio); os dois corrompidos NÃO são
+ * apagados — o chamador guarda o texto corrompido à parte e avisa.
+ */
+object DataRecovery {
+    enum class Source { PRIMARY, BACKUP, EMPTY, BOTH_CORRUPT }
+
+    data class Result<T>(val value: T?, val source: Source) {
+        /** Houve recuperação da reserva: a tela deve avisar o usuário. */
+        val recoveredFromBackup: Boolean get() = source == Source.BACKUP
+        /** Principal e reserva ilegíveis: nada foi apagado, mas avisar. */
+        val bothCorrupt: Boolean get() = source == Source.BOTH_CORRUPT
+    }
+
+    /**
+     * [parse] devolve null quando o texto está corrompido. Texto vazio/
+     * ausente não é corrupção: é primeiro uso (EMPTY, sem valor).
+     */
+    fun <T> choose(primaryRaw: String?, backupRaw: String?,
+                   parse: (String) -> T?): Result<T> {
+        val primary = primaryRaw?.takeIf { it.isNotBlank() }
+        val backup = backupRaw?.takeIf { it.isNotBlank() }
+        if (primary == null && backup == null) return Result(null, Source.EMPTY)
+        if (primary != null) parse(primary)?.let { return Result(it, Source.PRIMARY) }
+        if (backup != null) parse(backup)?.let { return Result(it, Source.BACKUP) }
+        // Algo existia, mas nada legível: não inventar nem apagar.
+        return Result(null, Source.BOTH_CORRUPT)
+    }
+
+    /**
+     * Antes de sobrescrever: a cópia de reserva só recebe o principal
+     * atual se ele estiver íntegro. Principal corrompido nunca contamina
+     * a reserva boa.
+     */
+    fun <T> shouldRotateBackup(currentRaw: String?, newRaw: String,
+                               parse: (String) -> T?): Boolean {
+        val current = currentRaw?.takeIf { it.isNotBlank() } ?: return false
+        if (current == newRaw) return false
+        return parse(current) != null
+    }
+
+    /** Mesclar backup importado sem perder nada: importado vence no mesmo id. */
+    fun mergeTutorials(existing: List<Tutorial>,
+                       imported: List<Tutorial>): List<Tutorial> {
+        val byId = LinkedHashMap<String, Tutorial>()
+        for (t in existing) byId[t.id] = t
+        for (t in imported) byId[t.id] = t
+        // Importados primeiro (ordem do backup), depois os só-locais.
+        val importedIds = imported.map { it.id }.toSet()
+        return imported.map { byId.getValue(it.id) } +
+            existing.filter { it.id !in importedIds }
+    }
+
+    fun mergePlans(existing: List<CoursePlan>,
+                   imported: List<CoursePlan>): List<CoursePlan> {
+        val byId = LinkedHashMap<String, CoursePlan>()
+        for (p in existing) byId[p.id] = p
+        for (p in imported) byId[p.id] = p
+        val importedIds = imported.map { it.id }.toSet()
+        return imported.map { byId.getValue(it.id) } +
+            existing.filter { it.id !in importedIds }
+    }
+}

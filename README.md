@@ -137,3 +137,19 @@ responde pelo conteúdo do tutorial (e com IA opcional).
 Fontes Kotlin na raiz; `.github/workflows/gerar-apk.yml` monta o projeto
 Gradle, roda os testes JVM e gera o APK (artifact `tutorial-release`).
 Pacote `com.nexus.tutorial`, minSdk 24, compile/target 35.
+
+## Dados e assinatura
+
+Os dados salvos (tutoriais, cursos, concluído, histórico) têm cópia de
+reserva automática: se o arquivo principal corromper, a reserva é
+restaurada com aviso na tela, sem zerar nada em silêncio. No ícone de
+pessoa (ou menu do vídeo) > **Backup dos dados** dá para exportar um
+arquivo JSON e importar de volta (mesclar ou substituir). A chave de
+IA não entra no backup: ela é criptografada com chave deste aparelho.
+
+O APK é assinado com chave fixa vinda dos Secrets do repositório
+(`TUTORIAL_KEYSTORE_BASE64`, `TUTORIAL_KEYSTORE_PASSWORD`,
+`TUTORIAL_KEY_ALIAS`, `TUTORIAL_KEY_PASSWORD`) e o `versionCode` cresce
+a cada build (`github.run_number`), então build novo instala por cima
+sem perder dados. Sem os secrets, o workflow avisa e cai para a
+assinatura debug.
