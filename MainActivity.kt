@@ -580,36 +580,57 @@ class MainActivity : Activity() {
         generatingTopicsId = t.id
         if (current?.id == t.id && ::content.isInitialized && !onHome && !onCourses)
             renderContent()
-        // Curso que já existe da mesma matéria (IA ou mapa pronto): a IA
-        // reusa e expande esse curso, sem inventar nome variante.
+        // Curso que já existe do mesmo campo (IA ou mapa pronto): a IA
+        // reusa e expande essa árvore, sem inventar nome variante nem
+        // curso separado para ferramenta irmã.
         val foundPlan = CourseLogic.planFor(t, aiPlans)
         val existingPlan = if (foundPlan.id.startsWith("ia-") ||
             CourseLogic.knownCourses.any { it.id == foundPlan.id }) foundPlan else null
         Thread {
+            // Transcrição de verdade: legenda pública do vídeo com tempos,
+            // quando ele tem uma acessível. Sem legenda, estimado pelo
+            // título/descrição — e a tela avisa, sem fingir precisão.
+            val fetched = CaptionClient.fetchTranscript(t.videoId)
+            val transcript = fetched?.let {
+                CaptionLogic.formatForPrompt(it.segments)
+            } ?: ""
+            val fullDescription = description.ifBlank { fetched?.description ?: "" }
             val result = try {
-                Result.success(AiClient.recognize(provider, key, t, description, existingPlan))
+                Result.success(AiClient.recognize(provider, key, t,
+                    fullDescription, existingPlan, transcript) to
+                    (transcript.isNotBlank()))
             } catch (e: Exception) {
                 Result.failure(e)
             }
             runOnUiThread {
                 if (generatingTopicsId == t.id) generatingTopicsId = null
-                result.onSuccess { rec ->
-                    // Um curso só por matéria: funde com o que já existe da
-                    // mesma matéria (mesmo com nome variante) e expande as
-                    // lacunas com o conteúdo relacionado novo.
+                result.onSuccess { (rec, usedTranscript) ->
+                    // Um curso só por assunto maior: funde com o que já
+                    // existe do mesmo campo (mesmo com nome variante ou
+                    // ferramenta irmã) e expande a árvore para cima e
+                    // para os lados com o conteúdo relacionado novo.
                     val merged = CourseLogic.mergeAiPlan(existingPlan, rec.plan)
                     aiPlans.removeAll {
                         CourseLogic.subjectKey(it.title) ==
-                            CourseLogic.subjectKey(merged.title)
+                            CourseLogic.subjectKey(merged.title) ||
+                            CourseLogic.branchTitles(merged).any { branch ->
+                                CourseLogic.subjectKey(branch) ==
+                                    CourseLogic.subjectKey(it.title)
+                            }
                     }
                     aiPlans.add(0, merged)
                     TutorialStore.saveAiPlans(this, aiPlans)
-                    val mergedModule = merged.modules.firstOrNull { mod ->
+                    val mergedModuleIdx = merged.modules.indexOfFirst { mod ->
                         mod.lessons.any {
                             TutorialLogic.normalize(it.title) ==
                                 TutorialLogic.normalize(rec.lessonTitle)
                         }
-                    }?.title ?: rec.moduleTitle
+                    }
+                    val mergedModule = merged.modules.getOrNull(mergedModuleIdx)?.title
+                        ?: rec.moduleTitle
+                    val mergedBranch = merged.moduleBranchPaths
+                        .getOrNull(mergedModuleIdx)?.joinToString(" > ")
+                        ?: rec.branchTitle
                     val idx = tutorials.indexOfFirst { it.id == t.id }
                     if (idx >= 0) {
                         val old = tutorials[idx]
@@ -617,16 +638,26 @@ class MainActivity : Activity() {
                             chapters = if (replaceChapters) rec.chapters else old.chapters,
                             topic = old.topic.ifBlank { merged.title },
                             courseId = merged.id,
+                            branchTitle = mergedBranch,
                             moduleTitle = mergedModule,
-                            lessonTitle = rec.lessonTitle)
+                            lessonTitle = rec.lessonTitle,
+                            topicsSource = if (usedTranscript) "legenda" else "estimado")
                         tutorials[idx] = updated
                         TutorialStore.saveTutorials(this, tutorials)
                         if (current?.id == t.id) {
                             current = updated
                             expanded.clear(); expanded += 0
+                            // Faixas de pular novas valem já nesta reprodução.
+                            if (::webView.isInitialized && playerMode == "embed")
+                                webView.evaluateJavascript(
+                                    "updateSkipRanges(${skipRangesJs(updated)})", null)
                         }
                     }
-                    toast("Tópicos prontos: Curso ${merged.title} · $mergedModule")
+                    toast("Tópicos prontos: ${merged.title}" +
+                        (if (mergedBranch.isNotBlank()) " · ${mergedBranch.replace(" > ", " · ")}" else "") +
+                        " · $mergedModule" +
+                        if (usedTranscript) " (com a legenda do vídeo)"
+                        else " (sem legenda, tópicos estimados)")
                 }.onFailure { e ->
                     toast(e.message ?: "A IA não conseguiu gerar os tópicos.")
                 }
@@ -686,6 +717,9 @@ class MainActivity : Activity() {
             addJavascriptInterface(object {
                 @JavascriptInterface fun onPlayerError(code: Int, generation: Int) {
                     runOnUiThread { handlePlayerError(code, generation) }
+                }
+                @JavascriptInterface fun onFocusSkip() {
+                    runOnUiThread { onFocusSkip() }
                 }
             }, "Android")
             webViewClient = object : WebViewClient() {
@@ -850,26 +884,51 @@ class MainActivity : Activity() {
                 setOnClickListener { showCourses(fromResult = true) }
             })
         }
-        // Botão visível: IA faz os tópicos e reconhece o curso deste vídeo.
+        // Botões visíveis: IA faz os tópicos/reconhece o curso, e o FOCO
+        // pula enrolação/marketing/intro sozinho quando ligado.
         val generating = generatingTopicsId == t.id
+        val focusOn = focusEnabled()
+        val hasSkip = TutorialLogic.skipRanges(t.chapters).isNotEmpty()
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dp(10) }
+                .apply { bottomMargin = dp(6) }
             addView(iconChip(IconKind.BULB,
                 if (generating) "Gerando tópicos com IA..." else "Gerar tópicos com IA",
                 12.5f, filled = !generating) {
                 if (!generating) generateTopicsWithAi(t)
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
                 alpha = if (generating) 0.6f else 1f
             })
+            addView(iconChip(IconKind.FOCUS,
+                if (focusOn) "FOCO ligado" else "FOCO",
+                13f, filled = focusOn) {
+                val nowOn = !focusEnabled()
+                setFocusEnabled(nowOn)
+                toast(if (nowOn)
+                    if (hasSkip) "FOCO ligado: pulando enrolação e propaganda."
+                    else "FOCO ligado. Gere os tópicos com IA para marcar a enrolação."
+                else "FOCO desligado: vídeo normal.")
+                renderContent()
+            }.apply {
+                contentDescription = "Botão foco: pular enrolação e propaganda"
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
+                    .apply { marginStart = dp(8) }
+            })
             if (generating) addView(label(
-                "Reconhecendo o curso e montando os tópicos...", 12f, textMuted)
+                "Buscando a legenda e montando os tópicos...", 12f, textMuted)
                 .apply { setPadding(dp(9), 0, 0, 0) })
         })
+        // Origem dos tópicos, honesta: legenda com tempos exatos ou estimado.
+        if (t.topicsSource.isNotBlank()) content.addView(label(
+            if (t.topicsSource == "legenda")
+                "Tópicos feitos com a legenda do vídeo (tempos exatos)."
+            else "Sem legenda pública acessível: tópicos estimados pelo título/descrição.",
+            11.5f, textMuted).apply { setPadding(0, 0, 0, dp(8)) })
         content.addView(oneLine(label(
             "Tópicos do Tutorial (Clique para pular no vídeo)", 14f, textMain, true)))
         // Chips pequenos roláveis.
@@ -882,7 +941,8 @@ class MainActivity : Activity() {
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         t.chapters.forEachIndexed { i, c ->
             chips.addView(smallButton(c.title.take(24), 12f, i in expanded) {
-                seekTo(c.startSeconds); expanded += i; renderContent()
+                // Capítulo de pular: tocar salta o trecho de enrolação.
+                seekTo(chapterSeekTarget(t, i)); expanded += i; renderContent()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply { marginEnd = dp(6) }
@@ -905,19 +965,28 @@ class MainActivity : Activity() {
             val head = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
-            head.addView(oneLine(label("%02d. %s".format(i + 1, c.title), 14f, textMain, true)),
+            val isSkip = c.skip || TutorialLogic.isSkipChapterTitle(c.title)
+            head.addView(oneLine(label("%02d. %s".format(i + 1, c.title), 14f,
+                if (isSkip) textMuted else textMain, true)),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            head.addView(label("(${TutorialLogic.formatTime(c.startSeconds)})", 12f, textMuted)
+            head.addView(label(
+                if (c.endSeconds > c.startSeconds)
+                    "(${TutorialLogic.formatTime(c.startSeconds)}-${TutorialLogic.formatTime(c.endSeconds)})"
+                else "(${TutorialLogic.formatTime(c.startSeconds)})",
+                12f, textMuted)
                 .apply { setPadding(dp(8), 0, 0, 0) })
             head.addView(icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN, 17, textMuted)
                 .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4) })
             head.setOnClickListener {
-                seekTo(c.startSeconds)
+                seekTo(chapterSeekTarget(t, i))
                 if (open) expanded -= i else expanded += i
                 renderContent()
             }
             box.addView(head)
             if (open) {
+                if (isSkip) box.addView(label(
+                    "Trecho de enrolação: com o FOCO ligado, o player pula sozinho.",
+                    12f, textMuted).apply { setPadding(dp(2), dp(7), 0, 0) })
                 c.steps.forEachIndexed { si, step ->
                     val stepRow = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1011,6 +1080,37 @@ class MainActivity : Activity() {
         playerFallback.visibility = View.VISIBLE
     }
 
+    /**
+     * Botão FOCO: ligado, o player pula sozinho enrolação/marketing/intro
+     * e vai direto ao conteúdo; desligado, vídeo normal. Padrão desligado
+     * (ele liga quando quer foco), estado guardado no aparelho e alterna
+     * na hora, inclusive durante a reprodução.
+     */
+    private fun focusEnabled(): Boolean =
+        getSharedPreferences("tutorialai", Context.MODE_PRIVATE)
+            .getBoolean("focus_mode", false)
+
+    private fun setFocusEnabled(enabled: Boolean) {
+        getSharedPreferences("tutorialai", Context.MODE_PRIVATE).edit()
+            .putBoolean("focus_mode", enabled).apply()
+        if (::webView.isInitialized && playerMode == "embed")
+            webView.evaluateJavascript("setAutoSkip($enabled)", null)
+    }
+
+    private var lastSkipToastAt = 0L
+
+    /** Aviso curto quando o FOCO pula um trecho (sem repetir em rajada). */
+    private fun onFocusSkip() {
+        val now = System.currentTimeMillis()
+        if (now - lastSkipToastAt < 4000) return
+        lastSkipToastAt = now
+        Toast.makeText(this, "Pulando propaganda...", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun skipRangesJs(t: Tutorial?): String =
+        TutorialLogic.skipRanges(t?.chapters.orEmpty())
+            .joinToString(",", "[", "]") { "[${it.first},${it.second}]" }
+
     private fun loadVideo(t: Tutorial?, startSeconds: Int, attempt: Int = 0) {
         if (!::webView.isInitialized) return
         pendingSeekSeconds = startSeconds.coerceAtLeast(0)
@@ -1037,20 +1137,51 @@ class MainActivity : Activity() {
             </head><body><div id="player"></div>
             <script>
             var player; var pendingSeek=$pendingSeekSeconds;
+            var autoSkip=${focusEnabled()};
+            var skipRanges=${skipRangesJs(t)};
             function onYouTubeIframeAPIReady(){
               player=new YT.Player('player',{width:'100%',height:'100%',videoId:'${t.videoId}',host:'$host',
                 playerVars:{rel:0,playsinline:1,start:$pendingSeekSeconds},
                 events:{
-                  onReady:function(e){if(pendingSeek>0){e.target.seekTo(pendingSeek,true);}},
+                  onReady:function(e){
+                    if(pendingSeek>0){e.target.seekTo(pendingSeek,true);}
+                    setInterval(checkSkip,400);
+                  },
                   onError:function(e){Android.onPlayerError(e.data,$generation);}
                 }});
             }
+            function checkSkip(){
+              if(!autoSkip||!player||!player.getCurrentTime)return;
+              var now=player.getCurrentTime();
+              for(var i=0;i<skipRanges.length;i++){
+                var start=skipRanges[i][0], end=skipRanges[i][1];
+                if(now>=start&&(end<0||now<end-0.3)){
+                  var target=end<0?Math.max(start,player.getDuration()-1):end;
+                  if(target>now+0.3){player.seekTo(target,true);Android.onFocusSkip();}
+                  break;
+                }
+              }
+            }
+            function setAutoSkip(v){autoSkip=v;}
+            function updateSkipRanges(r){skipRanges=r;}
             function seekTo(s){
               pendingSeek=s;
               if(player&&player.seekTo){player.seekTo(s,true);player.playVideo();}
             }
             </script></body></html>""".trimIndent()
         webView.loadDataWithBaseURL(host, html, "text/html", "utf-8", null)
+    }
+
+    /** Tocar num capítulo de pular salta o trecho; nos outros, vai ao início. */
+    private fun chapterSeekTarget(t: Tutorial, index: Int): Int {
+        val chapter = t.chapters.getOrNull(index) ?: return 0
+        if (!chapter.skip && !TutorialLogic.isSkipChapterTitle(chapter.title))
+            return chapter.startSeconds
+        return when {
+            chapter.endSeconds > chapter.startSeconds -> chapter.endSeconds
+            index + 1 < t.chapters.size -> t.chapters[index + 1].startSeconds
+            else -> chapter.startSeconds
+        }
     }
 
     private fun seekTo(seconds: Int) {
@@ -1214,9 +1345,10 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Meus cursos: cada vídeo salvo é uma aula, na hierarquia de conteúdo
-     * (curso -> módulos -> aulas, básico -> avançado). Mesmo com um vídeo
-     * só, a estrutura inteira aparece; aula ainda sem vídeo pesquisa o tema.
+     * Meus cursos: cada vídeo salvo é uma aula na árvore do assunto maior
+     * (curso -> ramos -> módulos -> aulas). Mesmo com um vídeo só, a
+     * árvore inteira aparece, com os ramos irmãos; aula ainda sem vídeo
+     * pesquisa pelo nome dela.
      */
     private fun showCourses(fromResult: Boolean) {
         onHome = false
@@ -1245,7 +1377,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
         })
         root.addView(header)
-        root.addView(label("Cada vídeo salvo vira uma aula do curso, na ordem de aprendizado.",
+        root.addView(label("Cada vídeo salvo vira uma aula na árvore do assunto maior: " +
+            "ramos, módulos e aulas na ordem de aprendizado.",
             12.5f, textMuted).apply { setPadding(dp(14), 0, dp(14), dp(8)) })
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         coursesContainer = LinearLayout(this).apply {
@@ -1301,19 +1434,35 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             head.addView(icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN, 18, textMuted))
             box.addView(head)
-            if (open) {
-                course.modules.forEachIndexed { mi, mod ->
-                    box.addView(label("Módulo ${mi + 1} — ${mod.title}", 12.5f, accent, true)
-                        .apply { setPadding(0, dp(13), 0, dp(2)) })
-                    for (lesson in mod.lessons) box.addView(lessonRow(course, lesson))
-                }
-            }
+            if (open) for (branch in course.branches) addBranchView(box, branch, 0)
             coursesContainer.addView(box)
         }
     }
 
-    /** Linha da aula: salva abre o player; sem vídeo, pesquisa aquele tema no app. */
-    private fun lessonRow(course: CourseView, lesson: CourseLesson): LinearLayout {
+    /**
+     * Árvore do curso na tela: assunto maior expansível -> ramos (com os
+     * irmãos ao lado) -> módulos -> aulas numeradas dentro de cada ramo.
+     * Recuo por nível para enxergar o que está acima/abaixo de quê.
+     */
+    private fun addBranchView(box: LinearLayout, branch: CourseBranchView, depth: Int) {
+        if (branch.title.isNotBlank()) {
+            box.addView(label(branch.title,
+                if (depth == 0) 14f else 13f,
+                if (depth == 0) accent else textMain, true)
+                .apply { setPadding(dp(depth * 14), dp(if (depth == 0) 15 else 11), 0, dp(1)) })
+        }
+        val childDepth = if (branch.title.isBlank()) depth else depth + 1
+        branch.modules.forEachIndexed { mi, mod ->
+            box.addView(label("Módulo ${mi + 1} — ${mod.title}", 12.5f, accent, true)
+                .apply { setPadding(dp(childDepth * 14), dp(11), 0, dp(2)) })
+            for (lesson in mod.lessons)
+                box.addView(lessonRow(lesson, indentDp = childDepth * 14))
+        }
+        for (child in branch.branches) addBranchView(box, child, childDepth)
+    }
+
+    /** Linha da aula: salva abre o player; sem vídeo, pesquisa o nome dela no app. */
+    private fun lessonRow(lesson: CourseLesson, indentDp: Int = 0): LinearLayout {
         val saved = lesson.tutorial
         val isDone = saved != null && CourseLogic.lessonDone(saved, done)
         val row = LinearLayout(this).apply {
@@ -1323,10 +1472,12 @@ class MainActivity : Activity() {
             setPadding(dp(9), dp(8), dp(9), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(6) }
+                .apply { topMargin = dp(6); marginStart = dp(indentDp) }
             setOnClickListener {
                 if (saved != null) openTutorial(saved)
-                else showInternalSearch(lesson.searchQuery, topic = course.title)
+                // Pesquisa pelo nome da aula (+ ramo); o tema guardado é a
+                // própria consulta, para o vídeo escolhido cair nesta aula.
+                else showInternalSearch(lesson.searchQuery, topic = lesson.searchQuery)
             }
         }
         // Concluído da aula: tocar marca/desmarca todos os capítulos dela.
@@ -1490,7 +1641,7 @@ class MainActivity : Activity() {
 enum class IconKind {
     ROBOT, ROBOT_BIG, PERSON, HISTORY, BOOKMARK, MORE, BACK, SEARCH, MIC, SEND,
     BULB, PYTHON, PALETTE, BOLT, PLAY, CHEVRON_UP, CHEVRON_DOWN,
-    CHECK_ON, CHECK_OFF
+    CHECK_ON, CHECK_OFF, FOCUS
 }
 
 class IconView(context: Context, private val kind: IconKind,
@@ -1615,6 +1766,21 @@ class IconView(context: Context, private val kind: IconKind,
                     lineTo(9.4f, 21.4f); lineTo(18.4f, 10.2f); lineTo(12.8f, 10.2f); close()
                 }
                 canvas.drawPath(p, fill)
+            }
+            IconKind.FOCUS -> {
+                // Alvo: círculos concêntricos + ponto central + marcas.
+                stroke.color = tint; stroke.strokeWidth = 1.8f
+                canvas.drawCircle(12f, 12f, 8.6f, stroke)
+                canvas.drawCircle(12f, 12f, 4.8f, stroke)
+                fill.color = tint
+                canvas.drawCircle(12f, 12f, 1.9f, fill)
+                val ticks = android.graphics.Path().apply {
+                    moveTo(12f, 1.6f); lineTo(12f, 4.6f)
+                    moveTo(12f, 19.4f); lineTo(12f, 22.4f)
+                    moveTo(1.6f, 12f); lineTo(4.6f, 12f)
+                    moveTo(19.4f, 12f); lineTo(22.4f, 12f)
+                }
+                canvas.drawPath(ticks, stroke)
             }
             IconKind.PLAY -> {
                 stroke.color = tint

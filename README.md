@@ -33,42 +33,51 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   hora se a chave funciona — responde com IA usando o conteúdo do
   tutorial como contexto. Uma IA por vez, chave criptografada só no aparelho.
 - **IA reconhece e faz os tópicos** (com chave ativa): ao salvar/abrir um
-  vídeo ainda com o capítulo genérico "Início", a IA gera os **tópicos**
-  (capítulos com tempo estimado, passos e comandos) a partir do
-  título/descrição/tema e reconhece **curso, módulo e aula** do vídeo,
-  montando a hierarquia da matéria mesmo se for matéria nova. A estrutura
-  gerada fica guardada no aparelho e é reusada nos próximos vídeos do
-  curso. Na tela do vídeo há o botão **Gerar tópicos com IA** (mostra
-  "Gerando tópicos com IA..." sem travar a tela). Sem chave, nada muda e
-  o app não fica pedindo chave: valem as regras.
+  vídeo ainda com o capítulo genérico "Início", o app busca a **legenda
+  pública do vídeo** (manual do criador ou automática do YouTube, com
+  tempos, sem chave e sem baixar áudio) e manda a transcrição para a IA
+  gerar tópicos **detalhados passo a passo** do que é dito/feito em cada
+  parte — ação exata, onde clicar, o que digitar/configurar, valor usado,
+  comandos/valores quando houver — e marcar trechos de **enrolação,
+  propaganda, patrocínio, vinheta e "se inscreva"** como capítulos
+  **"Pular: ..."** com início e fim. Se o vídeo não tiver legenda
+  pública acessível, os tópicos são estimados pelo título/descrição e a
+  tela avisa ("sem legenda, tópicos estimados"). Na tela do vídeo há o
+  botão **Gerar tópicos com IA**. Sem chave, nada muda e o app não fica
+  pedindo chave: valem as regras.
+- **Botão FOCO** na tela do vídeo (ícone de alvo desenhado, ao lado de
+  gerar tópicos): ligado, o player pula sozinho os trechos "Pular" e vai
+  direto ao conteúdo, com aviso curto "Pulando propaganda...";
+  desligado, vídeo normal. Padrão desligado, estado guardado no
+  aparelho, alterna na hora inclusive durante a reprodução. Tocar num
+  capítulo "Pular" também salta o trecho.
 - **Meus cursos** (ícone de marcador, menu de opções ou ícone de pessoa
-  na inicial): cada vídeo salvo vira uma **aula** de um **curso**,
-  organizado por hierarquia de conteúdo (curso -> módulos -> aulas) na
-  ordem de aprendizado, do básico ao avançado — não por número no título
-  nem por ordem de salvamento. Mesmo com **um vídeo só** salvo, a
-  estrutura inteira do curso já aparece: a aula salva no lugar certo e
-  os demais módulos/aulas como "Ainda sem vídeo — pesquisar" (tocar
-  pesquisa aquele tema dentro do app e o vídeo escolhido entra naquela
-  aula). Aula salva abre player + tópicos; o marcador de concluído da
-  aula marca todos os capítulos dela. Na tela do vídeo, uma faixa mostra
-  o lugar da aula ("Curso FL Studio · Ritmo e batida · Aula 03").
-  Classificação sem IA obrigatória: temas conhecidos (FL Studio, Python,
-  API/Node, React, Figma, JavaScript, Android/Kotlin, Excel) têm mapa de
-  conteúdo próprio e o vídeo entra por palavras-chave do título/tema
-  pesquisado; tema desconhecido ganha a estrutura genérica (Primeiros
-  passos, Fundamentos, Prática, Aprofundamento, Avançado). **Um curso só
-  por matéria**: a identidade é a matéria normalizada, não o nome exato
-  que a IA gerou ("Produção Musical com FL Studio" e "Produção Musical
-  no FL Studio" são o mesmo curso), e cursos duplicados já guardados se
-  fundem automaticamente ao abrir o app, unindo módulos/aulas sem perder
-  vídeo, capítulos nem concluído. Vídeo novo da mesma matéria completa o
-  curso; se traz assunto relacionado que a hierarquia ainda não tinha, o
-  curso **expande**: os módulos/aulas que faltam entram antes/depois na
-  ordem de aprendizado, preenchendo as lacunas para ficar completo, em
-  vez de criar curso separado — vale para a IA e para as regras. Nome de
-  módulo é o assunto ("Módulo 1 — Primeiros passos"), nunca
-  "Módulo 1 — Módulo 1 (mais básico)". Tutoriais já salvos viram aulas
-  automaticamente, sem perder capítulos/concluído.
+  na inicial): hierarquia de conteúdo com o **assunto maior acima da
+  ferramenta**, em qualquer vídeo/assunto/matéria — produção musical é
+  só o exemplo. O curso é o campo maior e dentro dele há **ramos** (o
+  que vem antes, depois e ao lado), módulos e aulas numeradas na ordem
+  de aprendizado. Exemplo: **Produção Musical / Home Studio** -> Home
+  Studio (equipamentos, gravação), **DAWs** (FL Studio, Ableton Live,
+  Reaper, Logic Pro, Cubase), Teoria musical, Mixagem e masterização —
+  vídeo de FL Studio cai em DAWs > FL Studio e vídeo de outra DAW entra
+  no mesmo curso grande, no ramo irmão. Idem Python dentro de
+  Programação, Figma dentro de Design, Excel dentro de Planilhas /
+  Office, API/Node e React dentro de Desenvolvimento Web, Android/Kotlin
+  dentro de Desenvolvimento Mobile. Com a chave ativa, a IA sempre
+  identifica o assunto maior acima, os irmãos e o antes/depois e monta a
+  árvore completa daquele campo — inclusive matéria nova sem mapa
+  pronto — reusando e expandindo a árvore guardada para cima e para os
+  lados, sem lacunas e sem curso duplicado; as regras fazem o mesmo nos
+  mapas prontos e, no tema genérico, com ramos de fundamentos, prática e
+  avançado (assunto relacionado novo vira ramo irmão). Mesmo com **um
+  vídeo só** salvo, a árvore inteira já aparece: a aula salva no lugar
+  certo e o resto como "Ainda sem vídeo — pesquisar" (tocar pesquisa
+  pelo nome da aula dentro do app e o vídeo escolhido entra naquela
+  aula). Na tela do vídeo, a faixa mostra o caminho completo
+  ("Produção Musical / Home Studio · DAWs · FL Studio · Ritmo e batida
+  · Aula 03"). Cursos antigos/duplicados se fundem e migram
+  automaticamente ao abrir o app, sem perder vídeo, capítulos nem
+  concluído.
 - Tutorial de exemplo (API REST Node/Express) pré-carregado **já com
   vídeo real ligado**, editável em menu de opções, em Editar capítulos.
 - Tutoriais, progresso e histórico de perguntas ficam só no aparelho.
@@ -81,11 +90,18 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   youtube-nocookie.com. Dono que desligou a incorporação bloqueia os dois
   hosts — nesse caso aparece a capa do vídeo na área do player, aviso
   curto e botão **Buscar outro vídeo**. Nenhum caminho abre fora do app.
-- Sem chave, capítulos automáticos dependem da descrição ter os tempos.
-  Com chave, os tempos dos tópicos gerados são estimados pela IA a partir
-  do título/descrição (não há transcrição automática do áudio), então
-  podem não bater exatamente com o vídeo. Chave recusada ou limite
-  gratuito atingido mostram aviso curto e o que já existe não é apagado.
+- Legenda só quando o vídeo tem uma pública acessível: legenda manual
+  do criador ou automática do YouTube quando gerada e liberada. Vídeo
+  sem legenda, com legenda desligada pelo dono, privado, com bloqueio
+  de idade/login ou faixa que não baixa cai no estimado por
+  título/descrição, com aviso na tela — aí os tempos podem não bater
+  exatamente. Legenda automática pode ouvir errado nomes, comandos e
+  valores (os tempos são os da legenda, as palavras podem falhar).
+  Transcrição muito longa é agrupada e cortada num limite para caber no
+  pedido à IA. Nenhum áudio é baixado e o app não faz reconhecimento de
+  fala próprio. Sem chave, capítulos automáticos dependem da descrição
+  ter os tempos. Chave recusada ou limite gratuito atingido mostram
+  aviso curto e o que já existe não é apagado.
 - Sem chave de IA, o chatbot só sabe o que está nos capítulos/passos.
 
 ## Build
