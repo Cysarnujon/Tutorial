@@ -119,26 +119,33 @@ class TutorialTest {
         val courses = CourseLogic.buildCourses(listOf(fl))
         assertEquals(1, courses.size)
         val course = courses[0]
-        // FL Studio não é o topo: o curso é o assunto maior, com ramos irmãos.
-        assertEquals("Produção Musical / Home Studio", course.title)
-        assertEquals(listOf("Home Studio", "DAWs", "Teoria musical",
-            "Mixagem e masterização"), course.branches.map { it.title })
-        val daws = course.branches[1]
-        assertEquals(listOf("FL Studio", "Ableton Live", "Reaper", "Logic Pro", "Cubase"),
+        // FL Studio não é o topo: o curso é Música, e Produção Musical e
+        // Home Studio são ramos SEPARADOS (coisas diferentes, sem título
+        // composto com barra).
+        assertEquals("Música", course.title)
+        assertFalse(course.title.contains("/"))
+        assertEquals(listOf("Produção Musical", "Home Studio"),
+            course.branches.map { it.title })
+        assertEquals(listOf("DAWs", "Teoria musical", "Composição e arranjo",
+            "Mixagem e masterização"),
+            course.branches[0].branches.map { it.title })
+        val daws = course.branches[0].branches[0]
+        assertEquals(listOf("FL Studio", "Ableton Live", "Reaper", "Logic Pro",
+            "Cubase", "Studio One", "Pro Tools"),
             daws.branches.map { it.title })
         val flBranch = daws.branches[0]
-        assertEquals(5, flBranch.modules.size)
+        assertEquals(12, flBranch.modules.size)
         assertEquals("Primeiros passos", flBranch.modules[0].title)
         assertEquals("Ritmo e batida", flBranch.modules[1].title)
         assertEquals(1, course.savedCount)
-        assertTrue(course.plannedCount > 10)
+        assertTrue(course.plannedCount >= 100)
         // A aula salva cai no lugar certo do conteúdo, não na ordem de salvar.
         val saved = course.modules.flatMap { it.lessons }.filter { it.tutorial != null }
         assertEquals(1, saved.size)
         assertEquals("Ritmo e batida", saved[0].moduleTitle)
-        assertEquals("DAWs · FL Studio", saved[0].branchTitle)
+        assertEquals("Produção Musical · DAWs · FL Studio", saved[0].branchTitle)
         // Numeração dentro do ramo do FL Studio, não da árvore inteira.
-        assertEquals(3, saved[0].number)
+        assertEquals(7, saved[0].number)
         // O resto é estrutura pesquisável, sem vídeo ainda, pelo nome da aula.
         val placeholders = course.modules.flatMap { it.lessons }.filter { it.tutorial == null }
         assertEquals(course.plannedCount - 1, placeholders.size)
@@ -147,7 +154,7 @@ class TutorialTest {
             .filter { it.tutorial == null }
             .all { it.searchQuery.contains("FL Studio") })
         assertEquals(
-            "Produção Musical / Home Studio · DAWs · FL Studio · Ritmo e batida · Aula 03",
+            "Música · Produção Musical · DAWs · FL Studio · Ritmo e batida · Aula 07",
             CourseLogic.placementLabel(listOf(fl), fl))
     }
 
@@ -347,10 +354,10 @@ class TutorialTest {
             listOf(storedFirst, storedSecond))
         assertEquals(1, courses.size)
         val course = courses[0]
-        assertEquals("Produção Musical / Home Studio", course.title)
+        assertEquals("Música", course.title)
         assertEquals(2, course.savedCount)
-        // Completo: união das duas hierarquias (+ mapa pronto), sem duplicar aula.
-        assertTrue(course.plannedCount >= 15)
+        // Completo: união das duas hierarquias (+ mapa pronto longo), sem duplicar aula.
+        assertTrue(course.plannedCount >= 100)
         val plannedTitles = course.modules.flatMap { it.lessons }
             .map { TutorialLogic.normalize(it.title) }
         assertEquals(plannedTitles.size, plannedTitles.distinct().size)
@@ -358,9 +365,12 @@ class TutorialTest {
         assertTrue(course.modules.none {
             it.title.contains("Módulo") || it.title.contains("básico)")
         })
-        // Árvore completa: Home Studio e as outras DAWs ao lado do FL.
-        assertEquals("Home Studio", course.branches[0].title)
-        assertTrue(course.branches[1].branches.any { it.title == "Ableton Live" })
+        // Árvore completa: Produção Musical e Home Studio como ramos
+        // separados dentro de Música, outras DAWs ao lado do FL.
+        assertEquals(listOf("Produção Musical", "Home Studio"),
+            course.branches.map { it.title })
+        assertTrue(course.branches[0].branches[0].branches.any {
+            it.title == "Ableton Live" })
         assertTrue(course.modules.any { it.title == "Ritmo e batida" })
         // Os dois vídeos salvos estão no mesmo curso, na ordem do conteúdo.
         val savedIds = course.modules.flatMap { it.lessons }
@@ -395,9 +405,10 @@ class TutorialTest {
         val (tutorials, plans) = CourseLogic.migrateCourses(listOf(v1, v2), stored)
         assertEquals(1, plans.size)
         // Migração: curso antigo de FL Studio vira ramo do assunto maior.
-        assertEquals("Produção Musical / Home Studio", plans[0].title)
+        assertEquals("Música", plans[0].title)
         assertTrue(CourseLogic.branchTitles(plans[0]).containsAll(
-            listOf("Home Studio", "DAWs", "FL Studio", "Ableton Live")))
+            listOf("Produção Musical", "Home Studio", "DAWs", "FL Studio",
+                "Ableton Live")))
         // Vídeos reapontados para o curso único, capítulos intactos
         // (concluído é por id do tutorial, que não muda).
         assertTrue(tutorials.all { it.courseId == plans[0].id })
@@ -405,8 +416,8 @@ class TutorialTest {
         assertEquals(v2.chapters, tutorials[1].chapters)
         assertEquals("Primeiros passos", tutorials[0].moduleTitle)
         assertEquals("Ritmo e batida", tutorials[1].moduleTitle)
-        assertEquals("DAWs > FL Studio", tutorials[0].branchTitle)
-        assertEquals("DAWs > FL Studio", tutorials[1].branchTitle)
+        assertEquals("Produção Musical > DAWs > FL Studio", tutorials[0].branchTitle)
+        assertEquals("Produção Musical > DAWs > FL Studio", tutorials[1].branchTitle)
         // E a tela mostra um curso só com os dois vídeos.
         val courses = CourseLogic.buildCourses(tutorials, plans)
         assertEquals(1, courses.size)
@@ -462,15 +473,15 @@ class TutorialTest {
             it.title.contains("Sound design", ignoreCase = true)
         }
         assertNotNull(expansion)
-        // Lacunas preenchidas: fundamentos antes, prática depois do vídeo.
-        assertEquals(3, expansion!!.lessons.size)
-        assertNull(expansion.lessons[0].tutorial)
-        assertEquals("fl9", expansion.lessons[1].tutorial!!.id)
-        assertNull(expansion.lessons[2].tutorial)
-        // No lugar certo: depois da produção, antes da mixagem/finalização.
+        // O curso completo já tem o módulo: o vídeo cai nele, com as
+        // aulas planejadas ao redor ainda sem vídeo.
+        assertTrue(expansion!!.lessons.size >= 6)
+        assertTrue(expansion.lessons.any { it.tutorial?.id == "fl9" })
+        assertTrue(expansion.lessons.any { it.tutorial == null })
+        // No lugar certo: depois do ritmo, antes da mixagem do FL.
         val titles = course.modules.map { it.title }
         assertTrue(titles.indexOf(expansion.title) <
-            titles.indexOf("Mixagem e finalização"))
+            titles.indexOf("Mixagem no FL Studio"))
         assertTrue(titles.indexOf(expansion.title) >
             titles.indexOf("Ritmo e batida"))
     }
@@ -522,13 +533,13 @@ class TutorialTest {
         val courses = CourseLogic.buildCourses(listOf(fl, ableton, home))
         assertEquals(1, courses.size)
         val course = courses[0]
-        assertEquals("Produção Musical / Home Studio", course.title)
+        assertEquals("Música", course.title)
         assertEquals(3, course.savedCount)
         val savedByBranch = course.modules.flatMap { it.lessons }
             .filter { it.tutorial != null }
             .associate { it.tutorial!!.id to it.branchTitle }
-        assertEquals("DAWs · FL Studio", savedByBranch["fl1"])
-        assertEquals("DAWs · Ableton Live", savedByBranch["ab1"])
+        assertEquals("Produção Musical · DAWs · FL Studio", savedByBranch["fl1"])
+        assertEquals("Produção Musical · DAWs · Ableton Live", savedByBranch["ab1"])
         assertEquals("Home Studio", savedByBranch["hs1"])
     }
 
@@ -544,7 +555,7 @@ class TutorialTest {
         assertEquals("Ferramentas · Figma",
             figma.modules.flatMap { it.lessons }.single { it.tutorial != null }.branchTitle)
         val excel = courseOf("PROCV no Excel passo a passo", "Excel")
-        assertEquals("Planilhas / Office", excel.title)
+        assertEquals("Office", excel.title)
         assertEquals("Planilhas · Excel",
             excel.modules.flatMap { it.lessons }.single { it.tutorial != null }.branchTitle)
         val react = courseOf("Props e estado useState no React", "React")
@@ -574,6 +585,13 @@ class TutorialTest {
         assertTrue(prompt.contains("Pular: propaganda/intro"))
         // Sem legenda: estimado, sem fingir precisão.
         assertTrue(prompt.contains("Sem legenda pública acessível"))
+        // Curso completo sem limite pequeno e sem título composto com barra.
+        assertTrue(prompt.contains("100"))
+        assertTrue(prompt.contains("sem limite pequeno"))
+        assertTrue(prompt.contains("RAMOS SEPARADOS"))
+        assertTrue(prompt.contains("NUNCA junte coisas diferentes"))
+        assertFalse(prompt.contains("6 a 14 linhas"))
+        assertFalse(prompt.contains("2 a 4 aulas por módulo"))
     }
 
     @Test fun aiNewFieldOutsideMapsBuildsWholeTree() {
@@ -760,5 +778,105 @@ class TutorialTest {
         assertEquals("01:15", TutorialLogic.formatTime(75))
         assertEquals("12:40", TutorialLogic.formatTime(760))
         assertEquals("1:02:03", TutorialLogic.formatTime(3723))
+    }
+
+    @Test fun compositeCourseTitleBecomesBiggerFieldWithSeparateBranches() {
+        // "Produção Musical / Home Studio" são coisas diferentes: título
+        // vira o campo maior (Música) e cada uma é um ramo separado.
+        assertEquals("Música",
+            CourseLogic.cleanCourseTitle("Produção Musical / Home Studio"))
+        assertEquals("Office", CourseLogic.cleanCourseTitle("Planilhas / Office"))
+        assertFalse(CourseLogic.cleanCourseTitle("Desenho / Pintura").contains("/"))
+        val rec = AiLogic.parseRecognition("""
+            CURSO: Produção Musical / Home Studio
+            RAMO: Produção Musical > DAWs > FL Studio
+            MODULO: Ritmo e batida
+            AULA: Ritmo e divisão de tempo
+            ESTRUTURA:
+            - Produção Musical > DAWs > FL Studio > Ritmo e batida: Ritmo e divisão de tempo; Montar a batida com drums
+            - Home Studio > Equipamentos: Montar o home studio; Interface, microfone e fone
+            TOPICOS:
+            00:00 Ritmo e divisão de tempo | Ajuste o BPM; Marque os tempos no step sequencer
+        """.trimIndent())!!
+        assertEquals("Música", rec.courseTitle)
+        assertFalse(rec.plan.title.contains("/"))
+        assertEquals(listOf("Produção Musical", "Home Studio"),
+            rec.plan.branches.map { it.title })
+        assertEquals("Produção Musical > DAWs > FL Studio", rec.branchTitle)
+        // Migração do plano guardado com título composto preserva o vídeo.
+        val stored = rec.plan.copy(title = "Produção Musical / Home Studio")
+        val video = savedVideo("fl1", "Ritmo e Divisão de Tempo (Tutorial FL Studio #5)",
+            "FL Studio").copy(chapters = rec.chapters, courseId = rec.plan.id,
+            branchTitle = "DAWs > FL Studio", moduleTitle = rec.moduleTitle,
+            lessonTitle = rec.lessonTitle)
+        val (tutorials, plans) = CourseLogic.migrateCourses(listOf(video), listOf(stored))
+        assertEquals("Música", plans[0].title)
+        assertEquals(rec.chapters, tutorials[0].chapters)
+        assertEquals("Produção Musical > DAWs > FL Studio", tutorials[0].branchTitle)
+    }
+
+    @Test fun aiLongCourseWithManyLessonsIsAcceptedWithoutCut() {
+        // Curso de verdade: 25 módulos x 6 aulas = 150 aulas, sem corte
+        // de linhas, módulos nem aulas por módulo no parser/fusão.
+        fun recognition(modules: IntRange, lessonsPerModule: Int,
+                        lessonOffset: Int = 0): AiRecognition {
+            val structure = modules.joinToString("\n") { m ->
+                val lessons = (1..lessonsPerModule).joinToString("; ") { l ->
+                    "Conteúdo detalhado %03d".format(lessonOffset + (m - 1) * 6 + l)
+                }
+                "- Observação > Área %02d: %s".format(m, lessons)
+            }
+            return AiLogic.parseRecognition("""
+                CURSO: Astronomia
+                RAMO: Observação
+                MODULO: Área 01
+                AULA: Conteúdo detalhado 001
+                ESTRUTURA:
+                $structure
+                TOPICOS:
+                00:00 Começo | Passo um detalhado
+            """.trimIndent())!!
+        }
+        val rec = recognition(1..25, 6)
+        assertEquals("Astronomia", rec.courseTitle)
+        assertEquals(25, rec.plan.modules.size)
+        assertEquals(150, rec.plan.modules.sumOf { it.lessons.size })
+        // Expansão posterior também sem teto: módulo passa de 10 aulas e
+        // o curso passa de 25 módulos, preservando o que já existia.
+        val incoming = AiLogic.parseRecognition("""
+            CURSO: Astronomia
+            RAMO: Observação
+            MODULO: Área 01
+            AULA: Conteúdo detalhado 001
+            ESTRUTURA:
+            - Observação > Área 01: ${(157..166).joinToString("; ") {
+                "Conteúdo detalhado %03d".format(it) }}
+            - Observação > Área 26: ${(151..156).joinToString("; ") {
+                "Conteúdo detalhado %03d".format(it) }}
+            TOPICOS:
+            00:00 Começo | Passo um detalhado
+        """.trimIndent())!!.plan
+        val merged = CourseLogic.mergeAiPlan(rec.plan, incoming)
+        assertEquals(26, merged.modules.size)
+        assertEquals(16, merged.modules.first { it.title == "Área 01" }.lessons.size)
+        assertEquals(166, merged.modules.sumOf { it.lessons.size })
+    }
+
+    @Test fun knownMapsAreLongCompleteCourses() {
+        // Mapas prontos são cursos completos e longos, não resumos.
+        val counts = CourseLogic.knownCourses.associate {
+            it.title to it.modules.sumOf { m -> m.lessons.size }
+        }
+        assertTrue(counts.getValue("Música") >= 150)
+        assertTrue(counts.values.all { it >= 80 })
+        assertTrue(CourseLogic.knownCourses.none { it.title.contains("/") })
+        val fl = CourseLogic.knownCourses.first { it.title == "Música" }
+            .branches.first { it.title == "Produção Musical" }
+            .children.first { it.title == "DAWs" }
+            .children.first { it.title == "FL Studio" }
+        assertTrue(fl.allModules.sumOf { it.lessons.size } >= 60)
+        // Estrutura genérica também é longa.
+        assertTrue(CourseLogic.genericPlan("Violão").modules
+            .sumOf { it.lessons.size } >= 30)
     }
 }

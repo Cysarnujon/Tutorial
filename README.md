@@ -56,26 +56,36 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   ferramenta**, em qualquer vídeo/assunto/matéria — produção musical é
   só o exemplo. O curso é o campo maior e dentro dele há **ramos** (o
   que vem antes, depois e ao lado), módulos e aulas numeradas na ordem
-  de aprendizado. Exemplo: **Produção Musical / Home Studio** -> Home
-  Studio (equipamentos, gravação), **DAWs** (FL Studio, Ableton Live,
-  Reaper, Logic Pro, Cubase), Teoria musical, Mixagem e masterização —
-  vídeo de FL Studio cai em DAWs > FL Studio e vídeo de outra DAW entra
-  no mesmo curso grande, no ramo irmão. Idem Python dentro de
-  Programação, Figma dentro de Design, Excel dentro de Planilhas /
-  Office, API/Node e React dentro de Desenvolvimento Web, Android/Kotlin
+  de aprendizado, **sem título composto com barra**: coisa diferente é
+  ramo separado. Exemplo: o curso é **Música** e dentro dele
+  **Produção Musical** (DAWs — FL Studio, Ableton Live, Reaper, Logic
+  Pro, Cubase, Studio One, Pro Tools —, teoria musical, composição,
+  mixagem e masterização) e **Home Studio** (equipamentos, acústica,
+  gravação) são ramos distintos — home studio faz parte da música, mas
+  não vai junto no título. Vídeo de FL Studio cai em Produção Musical >
+  DAWs > FL Studio e vídeo de outra DAW entra no mesmo curso grande, no
+  ramo irmão. Idem Python dentro de Programação, Figma dentro de
+  Design, Excel dentro de Office, API/Node e React dentro de
+  Desenvolvimento Web, Android/Kotlin
   dentro de Desenvolvimento Mobile. Com a chave ativa, a IA sempre
   identifica o assunto maior acima, os irmãos e o antes/depois e monta a
   árvore completa daquele campo — inclusive matéria nova sem mapa
   pronto — reusando e expandindo a árvore guardada para cima e para os
-  lados, sem lacunas e sem curso duplicado; as regras fazem o mesmo nos
+  lados, sem lacunas e sem curso duplicado. **Curso completo sem limite
+  pequeno**: quando a IA monta um curso, é curso de verdade, detalhado,
+  podendo passar de **100 aulas** — sem teto de linhas, módulos ou aulas
+  por módulo no prompt, no parser ou na fusão, e com saída longa da IA
+  para a estrutura não vir cortada. Os mapas prontos também são cursos
+  longos e completos (Música passa de 200 aulas planejadas; os demais
+  passam de 80), não resumos de 13/15 aulas; as regras fazem o mesmo nos
   mapas prontos e, no tema genérico, com ramos de fundamentos, prática e
   avançado (assunto relacionado novo vira ramo irmão). Mesmo com **um
   vídeo só** salvo, a árvore inteira já aparece: a aula salva no lugar
   certo e o resto como "Ainda sem vídeo — pesquisar" (tocar pesquisa
   pelo nome da aula dentro do app e o vídeo escolhido entra naquela
   aula). Na tela do vídeo, a faixa mostra o caminho completo
-  ("Produção Musical / Home Studio · DAWs · FL Studio · Ritmo e batida
-  · Aula 03"). Cursos antigos/duplicados se fundem e migram
+  ("Música · Produção Musical · DAWs · FL Studio · Ritmo e batida
+  · Aula 07"). Cursos antigos/duplicados se fundem e migram
   automaticamente ao abrir o app, sem perder vídeo, capítulos nem
   concluído.
 - Tutorial de exemplo (API REST Node/Express) pré-carregado **já com

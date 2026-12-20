@@ -601,8 +601,8 @@ object CaptionLogic {
  * Estrutura de curso: cada vídeo salvo vira uma AULA, organizada por
  * hierarquia de conteúdo com o ASSUNTO MAIOR acima da ferramenta:
  * curso (assunto maior) -> ramos -> módulos -> aulas, na ordem de
- * aprendizado. FL Studio não é o topo: acima dele estão Produção
- * Musical / Home Studio e o ramo DAWs, com as outras DAWs ao lado.
+ * aprendizado. FL Studio não é o topo: acima dele estão Música,
+ * o ramo Produção Musical e, dentro dele, o ramo DAWs, com as outras DAWs ao lado.
  * Não é por número no título nem por ordem de salvamento.
  *
  * Mesmo com UM vídeo salvo, a árvore inteira já aparece: a aula salva
@@ -721,6 +721,20 @@ object CourseLogic {
         PlannedLesson(title, keywords.toList())
     private fun module(title: String, vararg lessons: PlannedLesson) =
         PlannedModule(title, lessons.toList())
+    /**
+     * Módulo de mapa longo: só os títulos das aulas, palavras-chave
+     * derivadas das palavras do título. É o que permite mapa pronto ser
+     * curso completo de verdade (100+ aulas), não resumo de 13/15.
+     */
+    private fun moduleLessons(title: String, vararg lessonTitles: String) =
+        PlannedModule(title, lessonTitles.map { lessonTitle ->
+            PlannedLesson(lessonTitle, TutorialLogic.normalize(lessonTitle)
+                .split(Regex("[^a-z0-9]+"))
+                .filter { it.length > 2 && it !in setOf("para", "com", "sem",
+                    "uma", "dos", "das", "de", "do", "da", "em", "no", "na",
+                    "e", "o", "a", "ao", "como", "que", "seu", "sua") }
+                .distinct())
+        })
     /** Ramo com módulos próprios (ex.: "Home Studio", "Teoria musical"). */
     private fun branch(title: String, keywords: List<String>,
                        vararg modules: PlannedModule) =
@@ -732,317 +746,236 @@ object CourseLogic {
 
     /**
      * Mapas de conteúdo dos assuntos conhecidos, já com o assunto MAIOR
-     * acima da ferramenta: o curso é a área (Produção Musical / Home
-     * Studio, Programação, Design...), a ferramenta é um ramo dentro
+     * acima da ferramenta: o curso é a área (Música,
+     * Programação, Design...), sem título composto com barra: coisa
+     * diferente é ramo separado (Produção Musical e Home Studio são
+     * ramos distintos dentro de Música), a ferramenta é um ramo dentro
      * dela, com os ramos irmãos ao lado. Um vídeo de outra DAW entra no
      * mesmo curso grande, no ramo dela, expandindo a árvore.
      */
     val knownCourses: List<CoursePlan> = listOf(
-        CoursePlan("producao-musical", "Produção Musical / Home Studio",
-            listOf("fl studio", "fruity loops", "ableton", "reaper", "logic pro",
-                "cubase", "studio one", "pro tools", "daw", "daws", "home studio",
-                "producao musical", "producao de musica", "mixagem", "masterizacao"),
+        CoursePlan("producao-musical", "Música",
+            listOf("fl studio", "fruity loops", "ableton", "reaper", "logic pro", "cubase", "studio one", "pro tools", "daw", "daws", "home studio", "producao musical", "producao de musica", "mixagem", "masterizacao", "musica"),
             listOf(
-            branch("Home Studio",
-                listOf("home studio", "estudio em casa", "interface de audio",
-                    "microfone condensador", "tratamento acustico"),
-                module("Equipamentos",
-                    lesson("Montar o home studio", "montar home studio", "home studio", "equipamentos", "estudio em casa", "montar o estudio"),
-                    lesson("Interface, microfone e fone", "interface de audio", "microfone", "fone de ouvido", "monitor de audio", "caixa de som"),
-                    lesson("Acústica do quarto/estúdio", "acustica", "tratamento acustico", "espuma acustica", "isolamento")),
-                module("Gravação",
-                    lesson("Gravar voz e instrumentos", "gravar voz", "gravacao de voz", "gravar instrumento", "gravando"),
-                    lesson("Níveis, ganho e ruído", "ganho", "nivel de gravacao", "ruido", "clipping", "volume de gravacao"))),
-            branchGroup("DAWs", listOf("daw", "daws"),
-                branch("FL Studio", listOf("fl studio", "fruity loops"),
-                    module("Primeiros passos",
-                        lesson("Instalar e configurar o FL Studio", "instalar", "configurar", "configurando", "configuracao", "setup", "audio", "primeiros passos"),
-                        lesson("Conhecer a interface", "interface", "conhecer", "conhecendo", "channel rack", "rack", "playlist", "iniciante", "comecar", "introducao")),
-                    module("Ritmo e batida",
-                        lesson("Ritmo e divisão de tempo", "ritmo", "divisao de tempo", "compasso", "bpm", "metronomo", "tempo"),
-                        lesson("Montar a batida com drums", "batida", "drums", "bateria", "kick", "hi hat", "hihat", "percussao", "beat", "pattern", "step sequencer", "sequencer"),
-                        lesson("Groove, swing e humanização", "groove", "swing", "humaniz")),
-                    module("Melodia e harmonia",
-                        lesson("Piano Roll e melodias", "piano roll", "melodia"),
-                        lesson("Acordes, escalas e progressões", "acorde", "escala", "progressao", "harmonia", "campo harmonico"),
-                        lesson("Baixo e 808", "baixo", "808", "bass", "sub")),
-                    module("Produção e arranjo",
-                        lesson("Samples e loops", "sample", "samples", "loop", "loops", "chop"),
-                        lesson("Arranjo e estrutura da música", "arranjo", "estrutura", "drop", "intro", "build"),
-                        lesson("Automações e efeitos", "automacao", "efeito", "efeitos", "reverb", "delay", "plugin", "plugins")),
-                    module("Mixagem e finalização",
-                        lesson("Mixagem no mixer", "mixagem", "mixer", "equalizacao", "compressor", "eq", "mix"),
-                        lesson("Masterização e exportar a música", "masterizacao", "master", "exportar", "render", "finalizar"))),
-                branch("Ableton Live", listOf("ableton"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do Ableton", "interface", "session view", "arrangement", "iniciante", "introducao", "comecar"),
-                        lesson("Criar o primeiro projeto no Ableton", "primeiro projeto", "criar projeto", "configurar", "audio")),
-                    module("Produção no Ableton",
-                        lesson("Clips, cenas e loops no Ableton", "clip", "clips", "cena", "cenas", "loop", "loops", "sample", "samples"),
-                        lesson("Arranjo e automações no Ableton", "arranjo", "automacao", "efeito", "efeitos", "plugin", "plugins")),
-                    module("Mixagem no Ableton",
-                        lesson("Mixagem e masterização no Ableton", "mixagem", "mixer", "masterizacao", "exportar", "render"))),
-                branch("Reaper", listOf("reaper"),
-                    module("Primeiros passos",
-                        lesson("Instalar e configurar o Reaper", "instalar", "configurar", "configuracao", "audio", "iniciante", "introducao"),
-                        lesson("Conhecer a interface do Reaper", "interface", "conhecer", "conhecendo", "trilha", "trilhas")),
-                    module("Gravação e edição no Reaper",
-                        lesson("Gravar e editar no Reaper", "gravar", "gravacao", "editar", "edicao", "cortar"),
-                        lesson("Mixagem no Reaper", "mixagem", "mixer", "efeito", "efeitos", "plugin", "plugins", "masterizacao", "exportar"))),
-                branch("Logic Pro", listOf("logic pro"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do Logic Pro", "interface", "iniciante", "introducao", "comecar", "configurar"),
-                        lesson("Gravar e produzir no Logic Pro", "gravar", "gravacao", "produzir", "beat", "arranjo")),
-                    module("Mixagem no Logic Pro",
-                        lesson("Mixagem e masterização no Logic Pro", "mixagem", "mixer", "masterizacao", "exportar", "bounce"))),
-                branch("Cubase", listOf("cubase"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do Cubase", "interface", "iniciante", "introducao", "comecar", "configurar"),
-                        lesson("Gravar e produzir no Cubase", "gravar", "gravacao", "produzir", "midi", "arranjo")),
-                    module("Mixagem no Cubase",
-                        lesson("Mixagem e masterização no Cubase", "mixagem", "mixer", "masterizacao", "exportar", "render")))),
-            branch("Teoria musical", listOf("teoria musical", "teoria da musica"),
-                module("Fundamentos da teoria",
-                    lesson("Notas, escalas e tonalidade", "notas", "escala", "escalas", "tonalidade", "teoria musical"),
-                    lesson("Acordes e campo harmônico", "acorde", "acordes", "campo harmonico", "harmonia", "progressao")),
-                module("Ritmo e leitura",
-                    lesson("Compasso e subdivisão", "compasso", "subdivisao", "ritmo", "metrica"),
-                    lesson("Leitura rítmica e partitura", "partitura", "leitura ritmica", "leitura musical"))),
-            branch("Mixagem e masterização", listOf("mixagem", "masterizacao"),
-                module("Mixagem",
-                    lesson("Equalização e compressão", "equalizacao", "compressor", "compressao", "eq"),
-                    lesson("Reverb, delay e efeitos", "reverb", "delay", "efeito", "efeitos"),
-                    lesson("Balanço, panorama e volume", "balanco", "panorama", "pan", "volume", "mixagem")),
-                module("Masterização",
-                    lesson("Loudness e limitador", "loudness", "limitador", "limiter", "masterizacao"),
-                    lesson("Exportar e distribuir a música", "exportar", "distribuir", "streaming", "render")))
+            branchGroup("Produção Musical", listOf("producao musical", "producao de musica"),
+                branchGroup("DAWs", listOf("daw", "daws"),
+                    branch("FL Studio", listOf("fl studio", "fruity loops"),
+                        moduleLessons("Primeiros passos", "Instalar e configurar o FL Studio", "Configurar áudio, buffer e latência", "Conhecer a interface", "Organizar janelas e atalhos essenciais", "Criar e salvar o primeiro projeto", "Templates, backups e organização de arquivos"),
+                        moduleLessons("Ritmo e batida", "Ritmo e divisão de tempo", "Ajustar BPM, compasso e metrônomo", "Step sequencer e Channel Rack", "Montar a batida com drums", "Programar hi-hats, claps e percussão", "Groove, swing e humanização", "Fills, viradas e variação rítmica"),
+                        moduleLessons("Melodia e harmonia", "Escalas e tonalidade no FL Studio", "Acordes, escalas e progressões", "Criar melodias no Piano Roll", "Baixo e 808", "Contracanto e harmonias vocais", "Arpejos e sequências melódicas"),
+                        moduleLessons("Piano Roll e MIDI", "Conhecer o Piano Roll", "Desenhar e editar notas MIDI", "Quantização e correção de tempo", "Velocidade, pitch e expressão MIDI", "Controlador MIDI e gravação ao vivo", "Automação de notas e parâmetros MIDI"),
+                        moduleLessons("Samples e loops", "Samples e loops", "Cortar e fatiar samples", "Time stretch e pitch de samples", "Biblioteca de sons e organização", "Loops de bateria e textura", "Copyright e uso de samples"),
+                        moduleLessons("Sound design e síntese", "Fundamentos de síntese sonora", "Osciladores, filtros e envelopes", "Criar timbres no Sytrus e no Harmor", "Layering de sons e texturas", "Efeitos criativos de sound design", "Salvar presets e bancos de sons"),
+                        moduleLessons("Produção e arranjo", "Arranjo e estrutura da música", "Intro, verso, refrão e drop", "Transições e risers", "Automação de volume e filtros", "Variação e energia ao longo da música", "Referências e análise de músicas prontas"),
+                        moduleLessons("Gravação e edição de áudio", "Gravar voz no FL Studio", "Gravar instrumentos e guitarra", "Comping e escolha de takes", "Cortar, alinhar e limpar áudios", "Correção de afinação vocal", "Time correction e edição rítmica"),
+                        moduleLessons("Efeitos e processamento", "Equalização no Fruity Parametric EQ", "Compressão e dinâmica", "Reverb e delay criativos", "Saturação, distorção e chorus", "Sidechain e ducking", "Cadeia de efeitos por instrumento"),
+                        moduleLessons("Automação e performance", "Automações e efeitos", "Clipes de automação avançados", "Controladores e performance ao vivo", "Fades, cortes e efeitos de transição", "Renderização de stems e pistas"),
+                        moduleLessons("Mixagem no FL Studio", "Organizar o mixer e os canais", "Ganho, volume e panorama", "Equalização de cada elemento", "Compressão e controle de dinâmica", "Espaço com reverb e delay", "Mixagem de voz principal e backing"),
+                        moduleLessons("Masterização e finalização", "Preparar a mix para masterização", "Masterização e exportar a música", "Loudness, limiter e true peak", "Exportar WAV, MP3 e stems", "Distribuir nas plataformas de streaming", "Revisar a música em outros aparelhos")),
+                    branch("Ableton Live", listOf("ableton"),
+                        moduleLessons("Primeiros passos no Ableton", "Conhecer a interface do Ableton", "Session View e Arrangement View", "Configurar áudio e MIDI no Ableton", "Criar o primeiro projeto no Ableton"),
+                        moduleLessons("Produção no Ableton", "Clips, cenas e loops no Ableton", "Drum Rack e instrumentos do Ableton", "Arranjo e automações no Ableton", "Warping e edição de samples no Ableton"),
+                        moduleLessons("Mixagem no Ableton", "Efeitos e racks do Ableton", "Mixagem e masterização no Ableton", "Exportar e renderizar no Ableton", "Performance ao vivo com Ableton")),
+                    branch("Reaper", listOf("reaper"),
+                        moduleLessons("Primeiros passos no Reaper", "Instalar e configurar o Reaper", "Conhecer a interface do Reaper", "Trilhas, pastas e roteamento no Reaper", "Atalhos e ações personalizadas no Reaper"),
+                        moduleLessons("Gravação e edição no Reaper", "Gravar e editar no Reaper", "Comping e edição de takes no Reaper", "MIDI e instrumentos virtuais no Reaper", "Automação e envelopes no Reaper"),
+                        moduleLessons("Mixagem no Reaper", "Mixagem no Reaper", "Plugins e efeitos no Reaper", "Masterização e exportar no Reaper", "Renderização e stems no Reaper")),
+                    branch("Logic Pro", listOf("logic pro"),
+                        moduleLessons("Primeiros passos no Logic Pro", "Conhecer a interface do Logic Pro", "Configurar áudio e MIDI no Logic Pro", "Criar o primeiro projeto no Logic Pro", "Biblioteca de sons do Logic Pro"),
+                        moduleLessons("Produção no Logic Pro", "Gravar e produzir no Logic Pro", "Drummer e loops do Logic Pro", "Edição de áudio e flex time no Logic Pro", "Automação e arranjo no Logic Pro"),
+                        moduleLessons("Mixagem no Logic Pro", "Mixagem no Logic Pro", "Efeitos e plugins do Logic Pro", "Masterização e bounce no Logic Pro", "Exportar stems no Logic Pro")),
+                    branch("Cubase", listOf("cubase"),
+                        moduleLessons("Primeiros passos no Cubase", "Conhecer a interface do Cubase", "Configurar áudio e MIDI no Cubase", "Criar o primeiro projeto no Cubase", "Janelas e espaços de trabalho do Cubase"),
+                        moduleLessons("Produção no Cubase", "Gravar e produzir no Cubase", "Editor MIDI e Chord Track no Cubase", "Edição de áudio e VariAudio no Cubase", "Arranjo e automação no Cubase"),
+                        moduleLessons("Mixagem no Cubase", "MixConsole e canais no Cubase", "Efeitos e plugins no Cubase", "Masterização e exportar no Cubase", "Stems e mixdown no Cubase")),
+                    branch("Studio One", listOf("studio one"),
+                        moduleLessons("Primeiros passos no Studio One", "Conhecer a interface do Studio One", "Configurar áudio e MIDI no Studio One", "Criar o primeiro projeto no Studio One", "Arraste de loops e instrumentos no Studio One"),
+                        moduleLessons("Produção no Studio One", "Gravar e editar no Studio One", "Arranjo e Scratch Pads no Studio One", "Automação e efeitos no Studio One", "Mixagem e masterização no Studio One"),
+                        moduleLessons("Finalização no Studio One", "Página de masterização do Studio One", "Exportar e distribuir no Studio One", "Stems e arquivos do projeto no Studio One", "Atalhos e fluxo rápido no Studio One")),
+                    branch("Pro Tools", listOf("pro tools"),
+                        moduleLessons("Primeiros passos no Pro Tools", "Conhecer a interface do Pro Tools", "Configurar áudio e sessão no Pro Tools", "Criar a primeira sessão no Pro Tools", "Edição e ferramentas do Pro Tools"),
+                        moduleLessons("Gravação e edição no Pro Tools", "Gravar e editar no Pro Tools", "Playlists e comping no Pro Tools", "Elastic Audio e correção de tempo", "Automação no Pro Tools"),
+                        moduleLessons("Mixagem no Pro Tools", "Mixagem no Pro Tools", "Plugins AAX e roteamento", "Masterização e bounce no Pro Tools", "Entrega de stems no Pro Tools"))),
+                branch("Teoria musical", listOf("teoria musical", "teoria da musica"),
+                    moduleLessons("Fundamentos da teoria", "Notas, escalas e tonalidade", "Intervalos e graus da escala", "Acordes e campo harmônico", "Progressões harmônicas essenciais"),
+                    moduleLessons("Ritmo e leitura", "Compasso e subdivisão", "Leitura rítmica e partitura", "Síncope, contratempo e swing", "Polirritmia e compassos compostos"),
+                    moduleLessons("Harmonia aplicada", "Funções harmônicas e cadências", "Modos gregos e escalas avançadas", "Rearmonização e acordes de empréstimo", "Melodia sobre harmonia complexa"),
+                    moduleLessons("Composição e percepção", "Percepção auditiva e solfejo", "Tirar músicas de ouvido", "Estrutura e forma musical", "Arranjo para diferentes instrumentos")),
+                branch("Composição e arranjo", listOf("composicao musical", "arranjo musical"),
+                    moduleLessons("Ideias e melodias", "Criar melodias marcantes", "Motivos, frases e repetição", "Letra, melodia e prosódia", "Hooks e refrões memoráveis"),
+                    moduleLessons("Harmonia e baixo", "Linhas de baixo que funcionam", "Acordes e condução de vozes", "Tensão, resolução e cadência", "Arranjos por gênero musical"),
+                    moduleLessons("Estrutura da música", "Intro, verso e pré-refrão", "Refrão, ponte e drop", "Dinâmica e energia do arranjo", "Finalizar e revisar a composição")),
+                branch("Mixagem e masterização", listOf("mixagem", "masterizacao"),
+                    moduleLessons("Fundamentos da mixagem", "Ganho, volume e balanço", "Panorama e imagem estéreo", "Equalização e compressão", "Referências e monitoramento"),
+                    moduleLessons("Efeitos e espaço", "Reverb, delay e efeitos", "Saturação e coloração sonora", "Modulação: chorus, flanger e phaser", "Sidechain e automação de efeitos"),
+                    moduleLessons("Mixagem por elemento", "Mixagem de bateria e percussão", "Mixagem de baixo e graves", "Mixagem de voz e backing vocals", "Mixagem de guitarras e teclados"),
+                    moduleLessons("Masterização", "Loudness e limitador", "Equalização e compressão de master", "Exportar e distribuir a música", "Formatos, metadados e plataformas"))),
+            branch("Home Studio", listOf("home studio", "estudio em casa", "interface de audio", "microfone condensador", "tratamento acustico"),
+                moduleLessons("Planejamento e equipamentos", "Montar o home studio", "Interface, microfone e fone", "Monitores de áudio e caixas de som", "Cabos, pedestais e acessórios essenciais", "Computador e desempenho para produção"),
+                moduleLessons("Acústica do espaço", "Acústica do quarto e do estúdio", "Tratamento acústico e absorção", "Posicionar monitores e mesa", "Isolamento e ruído externo", "Medir e corrigir a sala"),
+                moduleLessons("Gravação em casa", "Gravar voz e instrumentos", "Níveis, ganho e ruído", "Posição do microfone e captação", "Gravar guitarra, violão e teclado", "Eliminar ruídos e vazamentos"),
+                moduleLessons("Monitoração e calibração", "Calibrar volume de monitoração", "Fone aberto, fechado e in-ear", "Ouvir a mix em vários aparelhos", "Referências e comparação A B"),
+                moduleLessons("Organização e manutenção", "Organizar cabos e equipamentos", "Backup de projetos e arquivos", "Manutenção de microfones e instrumentos", "Ergonomia e rotina de estúdio"))
         )),
         CoursePlan("desenvolvimento-web", "Desenvolvimento Web",
-            listOf("api rest", "node.js", "nodejs", "express", "node", "react",
-                "reactjs", "react.js", "html", "css", "desenvolvimento web",
-                "front-end", "frontend", "back-end", "backend", "full stack", "vue", "angular"),
+            listOf("api rest", "node.js", "nodejs", "express", "node", "react", "reactjs", "react.js", "html", "css", "desenvolvimento web", "front-end", "frontend", "back-end", "backend", "full stack", "vue", "angular"),
             listOf(
             branch("Fundamentos da web", listOf("html", "css", "desenvolvimento web"),
-                module("Páginas e estilos",
-                    lesson("HTML: estrutura da página", "html", "tags", "estrutura da pagina"),
-                    lesson("CSS: estilos e layout", "css", "flexbox", "grid", "estilos", "layout")),
-                module("Como a web funciona",
-                    lesson("HTTP, navegador e servidor", "http", "navegador", "servidor", "dns", "como a web funciona"),
-                    lesson("Publicar um site", "publicar site", "hospedagem", "dominio", "deploy"))),
+                moduleLessons("Páginas e estilos", "HTML: estrutura da página", "Tags semânticas e acessibilidade", "CSS: estilos e layout", "Flexbox e Grid", "Responsividade e media queries"),
+                moduleLessons("JavaScript no navegador", "Variáveis, funções e eventos na web", "DOM: selecionar e alterar elementos", "Formulários e validação no navegador", "Fetch e consumo de APIs", "Armazenamento local e cookies"),
+                moduleLessons("Como a web funciona", "HTTP, navegador e servidor", "DNS, domínio e hospedagem", "HTTPS e certificados", "Publicar um site", "Performance e otimização de páginas"),
+                moduleLessons("Ferramentas e fluxo de trabalho", "Git e GitHub para projetos web", "Editor de código e extensões", "Terminal e linha de comando", "NPM e gerenciamento de pacotes", "Testes e qualidade no front-end")),
             branchGroup("Front-end", listOf("front-end", "frontend"),
                 branch("React", listOf("react", "reactjs", "react.js"),
-                    module("Primeiros passos",
-                        lesson("Criar o projeto e conhecer a estrutura", "criar projeto", "vite", "estrutura", "instalar", "introducao", "iniciante"),
-                        lesson("Componentes e JSX", "componente", "componentes", "jsx")),
-                    module("Fundamentos",
-                        lesson("Props e estado (useState)", "props", "usestate", "estado"),
-                        lesson("Listas, eventos e formulários", "lista", "listas", "evento", "eventos", "formulario", "formularios"),
-                        lesson("useEffect e consumo de API", "useeffect", "consumir api", "fetch", "axios")),
-                    module("Prática",
-                        lesson("Rotas com React Router", "router", "rotas", "navegacao"),
-                        lesson("Projeto prático completo", "projeto", "crud", "aplicacao completa")),
-                    module("Avançado",
-                        lesson("Contexto, hooks avançados e performance", "context", "contexto", "hooks", "performance", "avancado"))),
+                    moduleLessons("Primeiros passos no React", "Criar o projeto e conhecer a estrutura", "Componentes e JSX", "Props e composição de componentes", "Renderização condicional e listas", "Eventos e formulários no React"),
+                    moduleLessons("Estado e efeitos no React", "Props e estado (useState)", "useEffect e consumo de API", "useRef, useMemo e useCallback", "Contexto e estado global", "Hooks personalizados"),
+                    moduleLessons("Prática com React", "Rotas com React Router", "Formulários avançados e validação", "Autenticação no front-end", "Projeto prático completo em React", "Testes de componentes React"),
+                    moduleLessons("Avançado em React", "Contexto, hooks avançados e performance", "Server components e renderização no servidor", "Otimização e code splitting", "Publicar aplicação React")),
                 branch("Vue", listOf("vue", "vue.js", "vuejs"),
-                    module("Primeiros passos",
-                        lesson("Criar o projeto e conhecer o Vue", "criar projeto", "vite", "introducao", "iniciante", "componente", "componentes"),
-                        lesson("Reatividade e diretivas", "reatividade", "diretiva", "diretivas", "ref", "reactive")),
-                    module("Prática",
-                        lesson("Rotas e consumo de API no Vue", "router", "rotas", "fetch", "axios", "api"),
-                        lesson("Projeto prático com Vue", "projeto", "crud", "aplicacao completa"))),
+                    moduleLessons("Primeiros passos no Vue", "Criar o projeto e conhecer o Vue", "Reatividade e diretivas", "Componentes e props no Vue", "Eventos e formulários no Vue"),
+                    moduleLessons("Prática com Vue", "Rotas e consumo de API no Vue", "Estado global com Pinia", "Projeto prático com Vue", "Publicar aplicação Vue")),
+                branch("TypeScript", listOf("typescript"),
+                    moduleLessons("Primeiros passos com TypeScript", "Tipos básicos e inferência", "Interfaces e tipos personalizados", "Funções tipadas e generics", "TypeScript com React e Node"),
+                    moduleLessons("Prática com TypeScript", "Tipagem de APIs e formulários", "Enums, uniões e tipos utilitários", "Migrar projeto JavaScript para TypeScript", "Boas práticas de tipagem")),
                 branch("Angular", listOf("angular"),
-                    module("Primeiros passos",
-                        lesson("Criar o projeto e conhecer o Angular", "criar projeto", "introducao", "iniciante", "componente", "componentes"),
-                        lesson("Templates e serviços", "template", "templates", "servico", "servicos", "injecao")),
-                    module("Prática",
-                        lesson("Rotas e consumo de API no Angular", "router", "rotas", "http", "api"),
-                        lesson("Projeto prático com Angular", "projeto", "crud", "aplicacao completa")))),
+                    moduleLessons("Primeiros passos no Angular", "Criar o projeto e conhecer o Angular", "Templates e serviços", "Componentes e módulos no Angular", "Diretivas e pipes no Angular"),
+                    moduleLessons("Prática com Angular", "Rotas e consumo de API no Angular", "Formulários reativos no Angular", "Projeto prático com Angular", "Publicar aplicação Angular"))),
             branchGroup("Back-end", listOf("back-end", "backend"),
-                branch("API com Node.js e Express",
-                    listOf("api rest", "node.js", "nodejs", "express", "node"),
-                    module("Primeiros passos",
-                        lesson("Instalar Node.js e dependências", "instalar", "dependencia", "dependencias", "npm init", "npm install"),
-                        lesson("Configurar o servidor Express", "servidor", "configurar o servidor", "porta", "index.js")),
-                    module("Rotas e dados",
-                        lesson("Criar as rotas da API (GET, POST)", "rota", "rotas", "get", "post", "endpoint", "endpoints"),
-                        lesson("Banco de dados e CRUD", "banco de dados", "crud", "mongodb", "postgres", "mysql", "prisma")),
-                    module("Prática",
-                        lesson("Criar uma API REST completa", "criar uma api", "criar api", "api rest completa", "api completa"),
-                        lesson("Testar no Postman / Insomnia", "postman", "insomnia", "testar")),
-                    module("Avançado",
-                        lesson("Autenticação e segurança", "autenticacao", "jwt", "login", "seguranca", "token"),
-                        lesson("Publicar a API (deploy)", "deploy", "publicar", "hospedar", "render", "railway"))),
+                branch("API com Node.js e Express", listOf("api rest", "node.js", "nodejs", "express", "node"),
+                    moduleLessons("Primeiros passos com Node", "Instalar Node.js e dependências", "Configurar o servidor Express", "NPM, pacotes e scripts", "Variáveis de ambiente e configuração", "Estrutura de pastas da API"),
+                    moduleLessons("Rotas e dados", "Criar as rotas da API (GET, POST)", "Parâmetros, query e corpo da requisição", "Middlewares e tratamento de erros", "Validação de dados da API", "Banco de dados e CRUD"),
+                    moduleLessons("Prática de API", "Criar uma API REST completa", "Testar no Postman / Insomnia", "Upload de arquivos na API", "Paginação, filtros e ordenação", "Documentar a API"),
+                    moduleLessons("Avançado em API", "Autenticação e segurança", "JWT, sessões e permissões", "Cache e performance da API", "Publicar a API (deploy)", "Logs, monitoramento e testes da API")),
+                branch("APIs e autenticação", listOf("api", "autenticacao", "jwt"),
+                    moduleLessons("Desenhar uma API", "REST, recursos e verbos HTTP", "Status HTTP e respostas de erro", "Versionamento de API", "Documentação com OpenAPI"),
+                    moduleLessons("Segurança da API", "Autenticação com JWT", "Autorização e permissões", "Rate limit e proteção contra abuso", "CORS e cabeçalhos de segurança")),
                 branch("Banco de dados", listOf("banco de dados", "sql", "mysql", "postgres", "mongodb"),
-                    module("Fundamentos de dados",
-                        lesson("Modelar tabelas e relacionamentos", "modelagem", "tabela", "tabelas", "relacionamento", "relacionamentos"),
-                        lesson("Consultas SQL essenciais", "sql", "select", "consulta", "consultas", "join")),
-                    module("Prática",
-                        lesson("CRUD completo no banco", "crud", "inserir", "atualizar", "excluir"),
-                        lesson("Banco na nuvem e backup", "nuvem", "backup", "supabase", "firebase"))))
+                    moduleLessons("Fundamentos de dados", "Modelar tabelas e relacionamentos", "Consultas SQL essenciais", "Joins e agregações", "Índices e performance de consultas"),
+                    moduleLessons("Prática de banco de dados", "CRUD completo no banco", "Transações e integridade", "Banco na nuvem e backup", "Migrações e versionamento do banco"))),
+            branch("Publicação e DevOps", listOf("devops", "deploy", "docker"),
+                moduleLessons("Publicar aplicações", "Deploy de front-end e back-end", "Variáveis de ambiente em produção", "Domínio, HTTPS e CDN", "CI e CD com GitHub Actions"),
+                moduleLessons("Infraestrutura essencial", "Docker e contêineres", "Servidor Linux essencial", "Logs, monitoramento e alertas", "Backup e recuperação de aplicações"))
         )),
         CoursePlan("programacao", "Programação",
-            listOf("python", "javascript", "programacao", "logica de programacao",
-                "algoritmos", "git", "github"),
+            listOf("python", "javascript", "programacao", "logica de programacao", "algoritmos", "git", "github"),
             listOf(
             branch("Fundamentos", listOf("logica de programacao", "algoritmos", "programacao"),
-                module("Lógica e algoritmos",
-                    lesson("Lógica de programação", "logica", "algoritmo", "algoritmos", "fluxograma", "iniciante"),
-                    lesson("Variáveis, condições e laços (conceitos)", "variavel", "variaveis", "condicional", "laco", "lacos")),
-                module("Ferramentas do programador",
-                    lesson("Git e GitHub", "git", "github", "commit", "repositorio"),
-                    lesson("Terminal e editor de código", "terminal", "vs code", "vscode", "editor de codigo"))),
+                moduleLessons("Lógica e algoritmos", "Lógica de programação", "Variáveis, condições e laços (conceitos)", "Estruturas de dados essenciais", "Algoritmos de busca e ordenação", "Complexidade e eficiência"),
+                moduleLessons("Ferramentas do programador", "Git e GitHub", "Terminal e editor de código", "Depuração e leitura de erros", "Testes automatizados", "Organização e boas práticas de código"),
+                moduleLessons("Estruturas de dados", "Listas, pilhas e filas", "Mapas, conjuntos e tabelas hash", "Árvores e grafos", "Recursão e divisão de problemas", "Ordenação e busca eficientes"),
+                moduleLessons("Projeto e carreira", "Montar portfólio de programação", "Ler documentação e código alheio", "Entrevistas e desafios de código", "Trabalhar em equipe com Git", "Aprender uma linguagem nova")),
             branchGroup("Linguagens", listOf("linguagem de programacao", "linguagens"),
                 branch("Python", listOf("python"),
-                    module("Primeiros passos",
-                        lesson("Instalar o Python e o editor", "instalar", "instalacao", "vs code", "vscode", "configurar"),
-                        lesson("Primeiros comandos e variáveis", "variavel", "variaveis", "print", "primeiros comandos", "introducao", "iniciante", "comecar")),
-                    module("Fundamentos",
-                        lesson("Tipos de dados e operadores", "tipos de dados", "operadores", "string", "strings", "numero", "numeros"),
-                        lesson("Condicionais if/else", "condicional", "condicionais", "if else", "if/else"),
-                        lesson("Laços for e while", "laco", "lacos", "for", "while", "repeticao")),
-                    module("Estruturas e funções",
-                        lesson("Listas, tuplas e dicionários", "lista", "listas", "tupla", "dicionario", "dicionarios"),
-                        lesson("Funções", "funcao", "funcoes"),
-                        lesson("Arquivos e módulos", "arquivo", "arquivos", "modulo", "modulos", "import")),
-                    module("Prática e projetos",
-                        lesson("Orientação a objetos", "orientacao a objetos", "classe", "classes", "objeto", "poo"),
-                        lesson("Projeto prático completo", "projeto", "automacao", "web scraping", "api", "django", "flask")),
-                    module("Avançado",
-                        lesson("Tópicos avançados e boas práticas", "avancado", "decorator", "decorators", "generator", "async", "testes"))),
+                    moduleLessons("Primeiros passos em Python", "Instalar o Python e o editor", "Primeiros comandos e variáveis em Python", "Tipos de dados e operadores em Python", "Entrada, saída e formatação de texto", "Ambientes virtuais e pacotes"),
+                    moduleLessons("Fundamentos", "Condicionais if/else", "Laços for e while", "Strings e métodos de texto", "Números, datas e aleatoriedade"),
+                    moduleLessons("Estruturas e funções em Python", "Listas, tuplas e dicionários", "Funções em Python", "Arquivos e módulos", "Tratamento de exceções", "Compreensões de lista e geradores"),
+                    moduleLessons("Prática e projetos em Python", "Orientação a objetos", "Projeto prático completo em Python", "Automação de tarefas com Python", "Web scraping e APIs com Python", "Análise de dados com Python"),
+                    moduleLessons("Dados e automação em Python", "Planilhas e arquivos CSV com Python", "Pandas e análise de dados", "Gráficos e relatórios com Python", "Automação de navegador e tarefas", "Bots e integrações com Python"),
+                    moduleLessons("Web com Python", "APIs com FastAPI e Flask", "Sites com Django", "Banco de dados com Python", "Autenticação em aplicações Python", "Publicar aplicação Python"),
+                    moduleLessons("Avançado em Python", "Tópicos avançados e boas práticas", "Decoradores e geradores avançados", "Programação assíncrona em Python", "Testes e qualidade de código Python")),
                 branch("JavaScript", listOf("javascript"),
-                    module("Primeiros passos",
-                        lesson("Primeiros comandos e variáveis", "variavel", "variaveis", "console", "introducao", "iniciante", "comecar"),
-                        lesson("Tipos de dados e operadores", "tipos de dados", "operadores", "string", "strings")),
-                    module("Fundamentos",
-                        lesson("Condicionais e laços", "condicional", "condicionais", "laco", "lacos", "for", "while"),
-                        lesson("Funções", "funcao", "funcoes", "arrow"),
-                        lesson("Arrays e objetos", "array", "arrays", "objeto", "objetos")),
-                    module("Prática",
-                        lesson("DOM: mexer na página", "dom", "pagina", "evento", "eventos", "html"),
-                        lesson("Projeto prático completo", "projeto", "jogo", "aplicacao")),
-                    module("Avançado",
-                        lesson("Assíncrono: promessas e fetch", "assincrono", "promise", "promessas", "fetch", "async", "avancado"))),
+                    moduleLessons("Primeiros passos em JavaScript", "Primeiros comandos e variáveis em JavaScript", "Tipos de dados e operadores em JavaScript", "Condicionais e laços", "Funções em JavaScript", "Arrays e objetos"),
+                    moduleLessons("Prática com JavaScript", "DOM: mexer na página", "Eventos e formulários em JavaScript", "Projeto prático completo em JavaScript", "Módulos e pacotes JavaScript"),
+                    moduleLessons("Ferramentas JavaScript", "NPM e pacotes JavaScript", "Bundlers e Vite", "Lint, formatação e qualidade", "TypeScript essencial", "Depuração no navegador"),
+                    moduleLessons("Avançado em JavaScript", "Assíncrono: promessas e fetch", "Classes e orientação a objetos em JavaScript", "Closures e escopo avançado", "Testes em JavaScript")),
                 branch("Java", listOf("java"),
-                    module("Primeiros passos",
-                        lesson("Instalar o Java e primeiros comandos", "instalar", "jdk", "primeiros comandos", "introducao", "iniciante"),
-                        lesson("Variáveis, condições e laços em Java", "variavel", "variaveis", "condicional", "laco", "lacos")),
-                    module("Prática",
-                        lesson("Orientação a objetos em Java", "orientacao a objetos", "classe", "classes", "objeto", "poo"),
-                        lesson("Projeto prático em Java", "projeto", "aplicacao", "crud"))))
+                    moduleLessons("Primeiros passos em Java", "Instalar o Java e primeiros comandos", "Variáveis, condições e laços em Java", "Métodos e classes em Java", "Coleções e generics em Java"),
+                    moduleLessons("Prática com Java", "Orientação a objetos em Java", "Projeto prático em Java", "Arquivos e banco de dados em Java", "Testes em Java"),
+                    moduleLessons("Java para web", "APIs com Spring Boot", "Banco de dados com JPA", "Segurança em aplicações Java", "Publicar aplicação Java")),
+                branch("C#", listOf("c#", "csharp", "dotnet", ".net"),
+                    moduleLessons("Primeiros passos em C#", "Instalar o .NET e primeiros comandos", "Variáveis, condições e laços em C#", "Classes e objetos em C#", "Coleções e LINQ"),
+                    moduleLessons("Prática com C#", "APIs com ASP.NET Core", "Banco de dados com Entity Framework", "Projeto prático em C#", "Testes em C#")))
         )),
         CoursePlan("design", "Design",
-            listOf("figma", "photoshop", "illustrator", "design", "ui design",
-                "ux design", "identidade visual"),
+            listOf("figma", "photoshop", "illustrator", "design", "ui design", "ux design", "identidade visual"),
             listOf(
             branch("Fundamentos do design", listOf("design", "identidade visual"),
-                module("Princípios visuais",
-                    lesson("Cores, tipografia e composição", "cores", "tipografia", "composicao", "teoria das cores"),
-                    lesson("Identidade visual e marca", "identidade visual", "marca", "logo", "logotipo")),
-                module("UI e UX",
-                    lesson("UI: telas bonitas e consistentes", "ui", "ui design", "interface do usuario", "tela", "telas"),
-                    lesson("UX: experiência do usuário", "ux", "ux design", "experiencia do usuario", "usabilidade", "pesquisa com usuarios"))),
+                moduleLessons("Princípios visuais", "Cores, tipografia e composição", "Hierarquia visual e contraste", "Grids, espaçamento e alinhamento", "Identidade visual e marca", "Teoria das cores aplicada"),
+                moduleLessons("UI e UX", "UI: telas bonitas e consistentes", "UX: experiência do usuário", "Pesquisa com usuários", "Wireframes e fluxos de navegação", "Acessibilidade no design"),
+                moduleLessons("Marca e portfólio", "Estratégia e posicionamento de marca", "Manual de identidade visual", "Portfólio de design que vende", "Apresentar projetos para clientes", "Precificação e trabalho freelancer")),
             branchGroup("Ferramentas", listOf("ferramenta de design", "ferramentas de design"),
                 branch("Figma", listOf("figma"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do Figma", "interface", "conhecer", "iniciante", "introducao", "comecar"),
-                        lesson("Formas, texto e cores", "formas", "texto", "cores", "tipografia")),
-                    module("Layout",
-                        lesson("Auto Layout", "auto layout", "autolayout"),
-                        lesson("Componentes e variantes", "componente", "componentes", "variante", "variantes")),
-                    module("Prática",
-                        lesson("Criar uma tela de aplicativo", "tela", "aplicativo", "app", "mobile", "ui design"),
-                        lesson("Protótipo clicável", "prototipo", "prototipacao", "interacao")),
-                    module("Avançado",
-                        lesson("Design system e handoff", "design system", "handoff", "dev mode", "avancado"))),
+                    moduleLessons("Primeiros passos no Figma", "Conhecer a interface do Figma", "Formas, texto e cores", "Frames e organização de páginas", "Imagens, ícones e vetores no Figma", "Atalhos e fluxo rápido no Figma"),
+                    moduleLessons("Layout no Figma", "Auto Layout", "Componentes e variantes", "Estilos de cor e tipografia", "Grades e responsividade no Figma"),
+                    moduleLessons("Prática no Figma", "Criar uma tela de aplicativo", "Protótipo clicável", "Design de site completo no Figma", "Apresentar e compartilhar o projeto"),
+                    moduleLessons("Protótipo avançado no Figma", "Interações e animações no Figma", "Protótipo de alta fidelidade", "Teste de usabilidade com protótipo", "Plugins essenciais do Figma", "Colaboração e comentários no Figma"),
+                    moduleLessons("Avançado no Figma", "Design system e handoff", "Variáveis e temas no Figma", "Dev Mode e entrega para programadores")),
                 branch("Photoshop", listOf("photoshop"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do Photoshop", "interface", "iniciante", "introducao", "comecar", "camadas"),
-                        lesson("Seleção, máscara e ajustes", "selecao", "mascara", "ajustes", "retoque")),
-                    module("Prática",
-                        lesson("Criar uma arte completa", "arte", "banner", "social media", "thumbnail"),
-                        lesson("Manipulação de imagem", "manipulacao", "montagem", "efeito", "efeitos"))),
+                    moduleLessons("Primeiros passos no Photoshop", "Conhecer a interface do Photoshop", "Camadas e máscaras", "Seleção, máscara e ajustes", "Pincéis e ferramentas de retoque"),
+                    moduleLessons("Prática no Photoshop", "Criar uma arte completa", "Manipulação de imagem", "Tratamento de foto profissional", "Artes para redes sociais"),
+                    moduleLessons("Retoque avançado no Photoshop", "Frequência e textura da pele", "Correção de cor avançada", "Composição e luz realista", "Ações e automação no Photoshop", "Exportação para impressão e web")),
                 branch("Illustrator", listOf("illustrator"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do Illustrator", "interface", "iniciante", "introducao", "comecar", "vetor"),
-                        lesson("Caneta, formas e texto", "caneta", "formas", "texto", "pen tool")),
-                    module("Prática",
-                        lesson("Criar um logotipo", "logo", "logotipo", "identidade visual"),
-                        lesson("Ilustração vetorial completa", "ilustracao", "vetorial", "desenho"))))
+                    moduleLessons("Primeiros passos no Illustrator", "Conhecer a interface do Illustrator", "Caneta, formas e texto", "Cores, degradês e padrões", "Camadas e organização vetorial"),
+                    moduleLessons("Prática no Illustrator", "Criar um logotipo", "Ilustração vetorial completa", "Identidade visual completa", "Exportar arquivos vetoriais"),
+                    moduleLessons("Vetor avançado no Illustrator", "Malhas e degradês complexos", "Tipografia vetorial e lettering", "Padrões e texturas vetoriais", "Preparar arte para impressão", "Ícones e sistema visual")),
+                branch("Canva", listOf("canva"),
+                    moduleLessons("Primeiros passos no Canva", "Conhecer a interface do Canva", "Modelos, elementos e fontes", "Artes para redes sociais no Canva", "Vídeos e animações no Canva"),
+                    moduleLessons("Prática no Canva", "Identidade visual no Canva", "Apresentações no Canva", "Kit de marca e organização", "Trabalhar para clientes com Canva"))),
+            branch("Motion design", listOf("motion design", "after effects", "animacao"),
+                moduleLessons("Fundamentos de motion", "Princípios da animação", "Timing, easing e ritmo visual", "Storyboard e animatic", "Tipografia animada", "Transições e efeitos de movimento"),
+                moduleLessons("Prática de motion", "Animação de logotipo", "Vídeo explicativo animado", "Motion para redes sociais", "Renderização e formatos de vídeo", "Portfólio de motion design")),
+            branch("Design editorial", listOf("design editorial", "indesign", "diagramação", "diagramacao"),
+                moduleLessons("Fundamentos editoriais", "Grid editorial e margens", "Tipografia para textos longos", "Revistas, livros e catálogos", "Imagens e legendas editoriais", "Preparar arquivo para gráfica"),
+                moduleLessons("Prática editorial", "Diagramar um livro completo", "Revista digital e interativa", "E-book e publicação digital", "Revisão e fechamento de arquivo", "Portfólio editorial"))
         )),
         CoursePlan("desenvolvimento-mobile", "Desenvolvimento Mobile",
-            listOf("kotlin", "android studio", "jetpack compose", "swift", "ios",
-                "flutter", "react native", "desenvolvimento mobile"),
+            listOf("kotlin", "android studio", "jetpack compose", "swift", "ios", "flutter", "react native", "desenvolvimento mobile"),
             listOf(
             branch("Fundamentos mobile", listOf("desenvolvimento mobile"),
-                module("Como um app funciona",
-                    lesson("Plataformas, lojas e publicação", "plataforma", "plataformas", "loja", "lojas", "publicacao", "android e ios"),
-                    lesson("Telas, navegação e dados (conceitos)", "telas", "navegacao", "dados", "conceitos"))),
+                moduleLessons("Como um app funciona", "Plataformas, lojas e publicação", "Telas, navegação e dados (conceitos)", "Design de aplicativos móveis", "Testes em aparelhos reais"),
+                moduleLessons("Produto e publicação", "Conta de desenvolvedor e lojas", "Ícone, telas e descrição do app", "Versões, atualizações e feedback", "Monetização de aplicativos"),
+                moduleLessons("UX e arquitetura mobile", "UX para telas pequenas", "Arquitetura de aplicativos", "Offline, cache e sincronização", "Segurança e privacidade no app", "Analytics e métricas do aplicativo")),
             branch("Android (Kotlin)", listOf("kotlin", "android studio", "jetpack compose", "android"),
-                module("Primeiros passos",
-                    lesson("Instalar o Android Studio e criar o projeto", "instalar", "android studio", "criar projeto", "primeiro app"),
-                    lesson("Conhecer a estrutura do projeto", "estrutura", "activity", "introducao", "iniciante")),
-                module("Fundamentos",
-                    lesson("Telas e layouts", "layout", "layouts", "tela", "telas", "compose", "xml"),
-                    lesson("Botões, cliques e navegação", "botao", "botoes", "clique", "navegacao", "intent")),
-                module("Prática",
-                    lesson("Listas e dados", "lista", "listas", "recyclerview", "room", "banco de dados"),
-                    lesson("Projeto prático completo", "projeto", "aplicativo completo", "app completo")),
-                module("Avançado",
-                    lesson("Publicar na Play Store", "play store", "publicar", "apk", "aab", "avancado"))),
+                moduleLessons("Primeiros passos no Android", "Instalar o Android Studio e criar o projeto", "Conhecer a estrutura do projeto", "Emulador e aparelho real", "Kotlin essencial para Android", "Recursos, temas e ícones do app"),
+                moduleLessons("Fundamentos Android", "Telas e layouts", "Botões, cliques e navegação", "Jetpack Compose: telas declarativas", "Estado e recomposição no Compose", "Listas e rolagem no Android"),
+                moduleLessons("Dados e recursos Android", "Listas e dados", "Banco de dados Room", "Consumo de API no Android", "Permissões, câmera e localização", "Notificações e tarefas em segundo plano"),
+                moduleLessons("Compose avançado", "Animações no Jetpack Compose", "Temas e design system Android", "Navegação avançada no Compose", "Performance e recomposição", "Testes de interface Android"),
+                moduleLessons("Recursos nativos Android", "Câmera e galeria no Android", "Localização e mapas no Android", "Bluetooth e sensores Android", "Widgets e atalhos Android", "Acessibilidade no Android"),
+                moduleLessons("Prática e publicação Android", "Projeto prático completo", "Testes e depuração no Android", "Publicar na Play Store", "APK, AAB e assinatura do app")),
             branch("iOS (Swift)", listOf("swift", "ios", "xcode"),
-                module("Primeiros passos",
-                    lesson("Instalar o Xcode e criar o projeto", "instalar", "xcode", "criar projeto", "primeiro app", "introducao", "iniciante"),
-                    lesson("Telas com SwiftUI", "swiftui", "tela", "telas", "layout", "layouts")),
-                module("Prática",
-                    lesson("Listas, navegação e dados no iOS", "lista", "listas", "navegacao", "dados"),
-                    lesson("Publicar na App Store", "app store", "publicar", "avancado"))),
+                moduleLessons("Primeiros passos no iOS", "Instalar o Xcode e criar o projeto", "Telas com SwiftUI", "Swift essencial para iOS", "Estado e navegação no SwiftUI"),
+                moduleLessons("Prática no iOS", "Listas, navegação e dados no iOS", "Consumo de API no iOS", "Publicar na App Store", "Testes e depuração no iOS"),
+                moduleLessons("SwiftUI avançado", "Animações no SwiftUI", "Gestos e interações SwiftUI", "Temas e design system iOS", "Dados com SwiftData", "Testes de interface iOS"),
+                moduleLessons("Recursos do iOS", "Notificações e widgets iOS", "Câmera, fotos e localização iOS", "Compras dentro do aplicativo iOS", "Acessibilidade no iOS", "Performance e bateria no iOS")),
             branch("Flutter", listOf("flutter", "dart"),
-                module("Primeiros passos",
-                    lesson("Instalar o Flutter e criar o projeto", "instalar", "criar projeto", "primeiro app", "introducao", "iniciante"),
-                    lesson("Widgets e telas", "widget", "widgets", "tela", "telas", "layout")),
-                module("Prática",
-                    lesson("Navegação e dados no Flutter", "navegacao", "dados", "api", "estado"),
-                    lesson("Publicar o app Flutter", "publicar", "play store", "app store", "avancado")))
+                moduleLessons("Primeiros passos no Flutter", "Instalar o Flutter e criar o projeto", "Widgets e telas", "Dart essencial para Flutter", "Layout e responsividade no Flutter"),
+                moduleLessons("Prática no Flutter", "Navegação e dados no Flutter", "Estado e consumo de API no Flutter", "Publicar o app Flutter", "Testes e depuração no Flutter"),
+                moduleLessons("Recursos do Flutter", "Animações no Flutter", "Câmera e permissões no Flutter", "Notificações no Flutter", "Temas e design system Flutter", "Performance no Flutter")),
+            branch("React Native", listOf("react native"),
+                moduleLessons("Primeiros passos no React Native", "Instalar e criar projeto React Native", "Componentes e telas React Native", "Navegação no React Native", "Estilos e layout React Native", "Estado e formulários React Native"),
+                moduleLessons("Prática no React Native", "Consumo de API no React Native", "Recursos nativos e permissões", "Publicar nas lojas com React Native", "Testes e depuração React Native", "Projeto completo React Native"))
         )),
-        CoursePlan("planilhas-office", "Planilhas / Office",
-            listOf("excel", "planilha", "planilhas", "microsoft word", "powerpoint",
-                "office", "google planilhas", "google docs", "google apresentacoes"),
+        CoursePlan("planilhas-office", "Office",
+            listOf("excel", "planilha", "planilhas", "microsoft word", "powerpoint", "office", "google planilhas", "google docs", "google apresentacoes"),
             listOf(
             branchGroup("Planilhas", listOf("planilha", "planilhas"),
                 branch("Excel", listOf("excel"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface e as células", "interface", "celula", "celulas", "iniciante", "introducao", "comecar"),
-                        lesson("Formatação básica", "formatacao", "formatar", "cores", "bordas")),
-                    module("Fórmulas",
-                        lesson("Fórmulas essenciais (SOMA, MÉDIA, SE)", "formula", "formulas", "soma", "media", "funcao se"),
-                        lesson("PROCV / PROCX e referências", "procv", "procx", "referencia", "referencias")),
-                    module("Prática",
-                        lesson("Tabelas e gráficos", "tabela", "tabelas", "grafico", "graficos", "dinamica"),
-                        lesson("Planilha prática completa", "planilha completa", "controle", "orcamento", "projeto")),
-                    module("Avançado",
-                        lesson("Macros e VBA", "macro", "macros", "vba", "avancado", "power query", "dashboard"))),
+                    moduleLessons("Primeiros passos no Excel", "Conhecer a interface e as células", "Formatação básica", "Inserir, editar e organizar dados", "Imprimir e configurar a planilha", "Atalhos essenciais do Excel"),
+                    moduleLessons("Fórmulas no Excel", "Fórmulas essenciais (SOMA, MÉDIA, SE)", "PROCV / PROCX e referências", "Funções de texto e data", "Funções lógicas avançadas", "Validação de dados e listas suspensas"),
+                    moduleLessons("Prática no Excel", "Tabelas e gráficos", "Tabela dinâmica e segmentação", "Planilha prática completa", "Controle financeiro no Excel", "Dashboards e indicadores"),
+                    moduleLessons("Análise de dados no Excel", "Estatística essencial no Excel", "Cenários, metas e simulações", "Limpeza e organização de bases", "Relatórios automáticos no Excel", "Auditoria de fórmulas e erros"),
+                    moduleLessons("Avançado no Excel", "Macros e VBA", "Power Query e tratamento de dados", "Power Pivot e modelo de dados", "Automação e relatórios avançados")),
                 branch("Google Planilhas", listOf("google planilhas", "google sheets"),
-                    module("Primeiros passos",
-                        lesson("Conhecer o Google Planilhas", "interface", "celula", "celulas", "iniciante", "introducao", "comecar"),
-                        lesson("Fórmulas no Google Planilhas", "formula", "formulas", "soma", "media", "funcao se", "procv")),
-                    module("Prática",
-                        lesson("Compartilhar e colaborar na planilha", "compartilhar", "colaborar", "permissao"),
-                        lesson("Planilha prática completa", "planilha completa", "controle", "orcamento", "projeto")))),
+                    moduleLessons("Primeiros passos no Google Planilhas", "Conhecer o Google Planilhas", "Fórmulas no Google Planilhas", "Formatação e organização de dados", "Gráficos no Google Planilhas"),
+                    moduleLessons("Prática no Google Planilhas", "Compartilhar e colaborar na planilha", "Planilha prática completa no Google Planilhas", "Funções avançadas do Google Planilhas", "Automação com Apps Script"),
+                    moduleLessons("Análise no Google Planilhas", "Tabelas dinâmicas no Google Planilhas", "Gráficos e dashboards online", "Importação e limpeza de dados", "Formulários ligados à planilha", "Relatórios compartilhados"))),
             branchGroup("Documentos", listOf("documento", "documentos"),
                 branch("Word", listOf("microsoft word", "word"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do Word", "interface", "iniciante", "introducao", "comecar", "documento"),
-                        lesson("Formatação de texto e parágrafos", "formatacao", "paragrafo", "paragrafos", "fonte", "negrito")),
-                    module("Prática",
-                        lesson("Trabalho formatado nas normas", "abnt", "trabalho", "sumario", "normas"),
-                        lesson("Mala direta e modelos", "mala direta", "modelo", "modelos", "curriculo")))),
+                    moduleLessons("Primeiros passos no Word", "Conhecer a interface do Word", "Formatação de texto e parágrafos", "Estilos, títulos e sumário", "Imagens, tabelas e cabeçalho"),
+                    moduleLessons("Prática no Word", "Trabalho formatado nas normas", "Mala direta e modelos", "Currículo profissional no Word", "Revisão, comentários e controle de alterações"),
+                    moduleLessons("Documentos longos no Word", "Seções, quebras e numeração", "Referências e bibliografia", "Legendas e listas de figuras", "Índice remissivo e campos", "Documento mestre e colaboração"))),
             branchGroup("Apresentações", listOf("apresentacao", "apresentacoes", "slides"),
                 branch("PowerPoint", listOf("powerpoint"),
-                    module("Primeiros passos",
-                        lesson("Conhecer a interface do PowerPoint", "interface", "iniciante", "introducao", "comecar", "slide", "slides"),
-                        lesson("Temas, texto e imagens", "tema", "temas", "texto", "imagem", "imagens")),
-                    module("Prática",
-                        lesson("Apresentação completa e animada", "apresentacao completa", "animacao", "transicao", "projeto"))))
+                    moduleLessons("Primeiros passos no PowerPoint", "Conhecer a interface do PowerPoint", "Temas, texto e imagens", "Layouts e mestres de slide", "Gráficos e tabelas em slides"),
+                    moduleLessons("Prática no PowerPoint", "Apresentação completa e animada", "Transições e animações", "Apresentar com confiança", "Exportar e compartilhar apresentações"),
+                    moduleLessons("Design de slides", "Storytelling em apresentações", "Slides limpos e legíveis", "Dados e gráficos em slides", "Modelos e identidade da apresentação", "Apresentação para vendas e aulas"))),
+            branchGroup("Produtividade", listOf("produtividade", "outlook", "onenote"),
+                branch("Outlook", listOf("outlook"),
+                    moduleLessons("Primeiros passos no Outlook", "Organizar caixa de entrada", "Calendário e compromissos", "Contatos e tarefas", "Regras e automação de e-mails", "Assinatura e modelos de e-mail"),
+                    moduleLessons("Prática no Outlook", "E-mail profissional eficiente", "Reuniões e convites", "Arquivos e busca avançada", "Segurança e spam", "Produtividade com Outlook")),
+                branch("Google Docs", listOf("google docs", "documentos google"),
+                    moduleLessons("Primeiros passos no Google Docs", "Criar e formatar documentos online", "Estilos, títulos e sumário online", "Comentários e colaboração em tempo real", "Histórico de versões", "Modelos de documentos online"),
+                    moduleLessons("Prática no Google Docs", "Trabalho acadêmico online", "Currículo no Google Docs", "Documentos compartilhados com equipe", "Complementos e automação", "Exportar e imprimir documentos")))
         ))
     )
 
@@ -1055,30 +988,49 @@ object CourseLogic {
      * e os ramos irmãos ao lado, mesmo em matéria nova.
      */
     fun genericPlan(courseTitle: String): CoursePlan {
-        val name = courseTitle.trim().ifEmpty { "Novo tema" }
+        val name = cleanCourseTitle(courseTitle).ifEmpty { "Novo tema" }
         return CoursePlan(
             id = "generico-" + TutorialLogic.normalize(name).replace(Regex("[^a-z0-9]+"), "-").trim('-'),
             title = name,
             matchKeywords = listOf(TutorialLogic.normalize(name)),
             branches = listOf(
                 branch("Fundamentos de $name", emptyList(),
-                    module("Primeiros passos",
-                        lesson("Introdução a $name", "introducao", "iniciante", "comecar", "primeiros passos", "o que e", "conhecer"),
-                        lesson("Instalar e configurar", "instalar", "instalacao", "configurar", "configuracao", "setup")),
-                    module("Fundamentos",
-                        lesson("Conceitos essenciais", "conceito", "conceitos", "fundamento", "fundamentos", "basico", "basicos", "essencial", "essenciais"),
-                        lesson("Ferramentas principais", "ferramenta", "ferramentas", "interface", "recursos"))),
+                    moduleLessons("Primeiros passos",
+                        "Introdução a $name", "Instalar e configurar",
+                        "Conhecer as ferramentas de $name",
+                        "Materiais e recursos para começar",
+                        "Rotina de estudo e prática diária",
+                        "Primeiros exercícios guiados"),
+                    moduleLessons("Fundamentos",
+                        "Conceitos essenciais e básicos de $name",
+                        "Ferramentas principais de $name",
+                        "Vocabulário e termos de $name",
+                        "Erros comuns de iniciante",
+                        "Técnicas fundamentais passo a passo",
+                        "Revisão dos fundamentos")),
                 branch("Prática de $name", emptyList(),
-                    module("Prática",
-                        lesson("Praticar passo a passo", "pratica", "praticar", "exercicio", "passo a passo", "tutorial"),
-                        lesson("Criar o primeiro projeto", "projeto", "criar", "primeiro", "montar")),
-                    module("Aprofundamento",
-                        lesson("Técnicas intermediárias", "intermediario", "tecnica", "tecnicas", "aprofundar"),
-                        lesson("Erros comuns e soluções", "erro", "erros", "problema", "problemas", "solucao", "corrigir"))),
+                    moduleLessons("Prática",
+                        "Praticar passo a passo",
+                        "Exercícios guiados de $name",
+                        "Criar o primeiro projeto",
+                        "Projetos práticos completos",
+                        "Revisão, correção e melhoria",
+                        "Desafios práticos semanais"),
+                    moduleLessons("Aprofundamento",
+                        "Técnicas intermediárias",
+                        "Aprofundar os fundamentos de $name",
+                        "Erros comuns e soluções",
+                        "Estudos de caso comentados",
+                        "Velocidade, precisão e fluência",
+                        "Criatividade e estilo próprio")),
                 branch("Avançado em $name", emptyList(),
-                    module("Avançado",
-                        lesson("Técnicas avançadas", "avancado", "profissional", "master", "completo"),
-                        lesson("Projeto final completo", "projeto final", "final", "completo", "do zero ao")))
+                    moduleLessons("Avançado",
+                        "Técnicas avançadas",
+                        "Projeto final completo",
+                        "Nível profissional em $name",
+                        "Portfólio e carreira",
+                        "Ensinar e compartilhar o que aprendeu",
+                        "Atualização e aprendizado contínuo"))
             )
         )
     }
@@ -1096,7 +1048,7 @@ object CourseLogic {
         "e", "o", "a", "os", "as", "um", "uma", "como", "aprender", "iniciante",
         "iniciantes", "completo", "completa", "passo", "bom", "boa", "melhor", "guia")
 
-    /** Assunto maior conhecido citado no texto (FL Studio/Ableton -> Produção Musical...). */
+    /** Assunto maior conhecido citado no texto (FL Studio/Ableton -> Música). */
     fun knownSubjectOf(text: String): CoursePlan? {
         val norm = TutorialLogic.normalize(text)
         return knownCourses.firstOrNull { plan ->
@@ -1125,6 +1077,7 @@ object CourseLogic {
     fun cleanModuleTitle(raw: String): String {
         var s = raw.trim().trim('*', '`', '#', ' ')
         s = s.replace(Regex("(?i)^m[oó]dulo\\s*\\d*\\s*[-–—:.]?\\s*"), "")
+        s = s.substringBefore('/').trim()
         s = s.replace(Regex("(?i)\\(\\s*(mais\\s+)?(b[aá]sico|iniciante|intermedi[aá]rio|avan[cç]ado)\\s*\\)"), "")
         s = s.replace(Regex("(?i)\\s*[-–—]\\s*(mais\\s+)?(b[aá]sico|iniciante|intermedi[aá]rio|avan[cç]ado)\\s*$"), "")
         s = s.trim(' ', '-', '–', '—', ':', '.')
@@ -1139,6 +1092,19 @@ object CourseLogic {
             .replace(Regex("(?i)^aula\\s*\\d*\\s*[-–—:.]?\\s*"), "")
             .trim(' ', '-', '–', '—', ':', '.')
         return s.replaceFirstChar { it.uppercase() }
+    }
+
+    /**
+     * Título de curso limpo, UM assunto só: nunca nome composto com barra
+     * juntando coisas diferentes ("Música" vira o
+     * campo maior "Música", com Produção Musical e Home Studio como
+     * RAMOS separados dentro dele; "Office" vira "Office").
+     * Coisa diferente é ramo, não metade do título.
+     */
+    fun cleanCourseTitle(raw: String): String {
+        knownSubjectOf(raw)?.let { return it.title }
+        val first = raw.substringBefore('/').trim()
+        return cleanCourseName(first).ifEmpty { first }
     }
 
     private fun stem(word: String): String {
@@ -1164,6 +1130,12 @@ object CourseLogic {
         if (TutorialLogic.normalize(a) == TutorialLogic.normalize(b)) return true
         val sa = significantStems(a); val sb = significantStems(b)
         if (sa.isEmpty() || sb.isEmpty()) return false
+        // Número diferente é aula diferente ("Conteúdo 001" x "002",
+        // "Parte 1" x "Parte 2"), mesmo com o resto do título igual.
+        val numbersA = sa.filter { it.all { c -> c.isDigit() } }.toSet()
+        val numbersB = sb.filter { it.all { c -> c.isDigit() } }.toSet()
+        if (numbersA.isNotEmpty() && numbersB.isNotEmpty() && numbersA != numbersB)
+            return false
         val inter = sa.intersect(sb).size
         return inter > 0 && (sa.containsAll(sb) || sb.containsAll(sa) ||
             inter.toDouble() / sa.union(sb).size >= 0.5)
@@ -1226,8 +1198,13 @@ object CourseLogic {
     private fun sameBranchTitle(a: String, b: String): Boolean {
         val na = TutorialLogic.normalize(a); val nb = TutorialLogic.normalize(b)
         if (na.isEmpty() || nb.isEmpty()) return false
-        return na == nb || (na.length >= 4 && nb.contains(na)) ||
-            (nb.length >= 4 && na.contains(nb)) || sameLesson(a, b)
+        if (na == nb || (na.length >= 4 && nb.contains(na)) ||
+            (nb.length >= 4 && na.contains(nb))) return true
+        // Redação parecida só com assunto de verdade dos dois lados:
+        // "Home Studio" e "Studio One" NÃO são o ramo "FL Studio" só
+        // porque compartilham a palavra "studio".
+        return significantStems(a).size >= 2 && significantStems(b).size >= 2 &&
+            sameLesson(a, b)
     }
 
     private fun cleanModules(modules: List<PlannedModule>, subject: String):
@@ -1282,15 +1259,14 @@ object CourseLogic {
     /**
      * Um plano com nome/id canônicos do assunto maior e árvore limpa.
      * Ferramenta conhecida vira o curso grande dela: plano antigo
-     * "FL Studio" (módulos soltos) passa a se chamar Produção Musical /
-     * Home Studio, e a fusão com o mapa pronto põe os módulos dele no
+     * "FL Studio" (módulos soltos) passa a se chamar Música, e a fusão com o mapa pronto põe os módulos dele no
      * ramo DAWs > FL Studio.
      */
     private fun canonicalPlan(plan: CoursePlan, forcedTitle: String? = null): CoursePlan {
         val subject = subjectKey(forcedTitle ?: plan.title)
         val known = knownCourses.firstOrNull { it.id == subject }
-        val title = known?.title ?: forcedTitle
-            ?: cleanCourseName(plan.title).ifEmpty { plan.title }
+        val title = known?.title ?: forcedTitle?.let { cleanCourseTitle(it) }
+            ?: cleanCourseTitle(plan.title).ifEmpty { plan.title }
         val branches = mergeBranchLists(emptyList(),
             plan.branches.mapNotNull { canonicalBranch(it, subject, title) })
         val branchKeywords = mutableListOf<String>()
@@ -1331,7 +1307,6 @@ object CourseLogic {
         incoming.forEachIndexed { incomingIndex, mod ->
             val found = findModule(mod)
             if (found < 0) {
-                if (modules.size >= 10) return@forEachIndexed
                 val prev = incoming.take(incomingIndex)
                     .lastOrNull { findModule(it) >= 0 }?.let { findModule(it) }
                 val next = incoming.drop(incomingIndex + 1)
@@ -1346,7 +1321,7 @@ object CourseLogic {
                     else -> byRank
                 }
                 modules.add(at.coerceIn(0, modules.size),
-                    mod.copy(lessons = mod.lessons.take(10)))
+                    mod)
             } else {
                 val lessons = modules[found].lessons.toMutableList()
                 var cursor = 0
@@ -1354,7 +1329,7 @@ object CourseLogic {
                     val existingIdx = lessons.indexOfFirst { sameLesson(it.title, lesson.title) }
                     if (existingIdx >= 0) {
                         cursor = existingIdx + 1
-                    } else if (lessons.size < 10) {
+                    } else {
                         lessons.add(cursor.coerceAtMost(lessons.size), lesson)
                         cursor++
                     }
@@ -1509,7 +1484,6 @@ object CourseLogic {
                         children = mergeBranchLists(existing.children, branch.children))
                 }
             } else {
-                if (result.size >= 12) return@forEachIndexed
                 val prev = incoming.take(incomingIndex)
                     .lastOrNull { it.title.isNotBlank() &&
                         result.any { r -> sameBranchTitle(r.title, it.title) } }
@@ -1589,7 +1563,7 @@ object CourseLogic {
                 { it.branches.size },
                 { p -> p.modules.sumOf { it.lessons.size } }))!!
             val finalTitle = known?.title
-                ?: cleanCourseName(base.title).ifEmpty { base.title }
+                ?: cleanCourseTitle(base.title).ifEmpty { base.title }
             // Campo conhecido: a árvore do mapa pronto é a base (assunto
             // maior e ramos irmãos no lugar certo) e o conteúdo da IA
             // entra nela, expandindo — nunca o contrário, que deixaria os
@@ -1608,8 +1582,8 @@ object CourseLogic {
 
     /**
      * Migração automática ao abrir o app: o curso antigo da ferramenta
-     * (FL Studio solto) vira ramo dentro do assunto maior (Produção
-     * Musical / Home Studio > DAWs > FL Studio), os duplicados do mesmo
+     * (FL Studio solto) vira ramo dentro do assunto maior (Música > Produção
+     * Musical > DAWs > FL Studio), os duplicados do mesmo
      * campo se fundem e cada vídeo salvo é reapontado para o lugar dele
      * na árvore, com ramo/módulo limpos. Vídeo, capítulos e concluído
      * não mudam (o progresso é por id do tutorial, que fica o mesmo).
@@ -2056,7 +2030,7 @@ object CourseLogic {
 
     /**
      * Onde uma aula salva está na árvore:
-     * "Produção Musical / Home Studio · DAWs · FL Studio · Ritmo e batida · Aula 03".
+     * "Música · Produção Musical · DAWs · FL Studio · Ritmo e batida · Aula 07".
      */
     fun placementLabel(tutorials: List<Tutorial>, tutorial: Tutorial,
                        aiPlans: List<CoursePlan> = emptyList()): String? {
@@ -2092,7 +2066,8 @@ object CourseLogic {
         val incomingContainsExisting = branchTitles(incoming).any {
             sameBranchTitle(it, existing.title)
         }
-        val finalTitle = if (incomingContainsExisting) incoming.title else existing.title
+        val finalTitle = cleanCourseTitle(
+            if (incomingContainsExisting) incoming.title else existing.title)
         val merged = mergeStructures(
             canonicalPlan(existing, finalTitle), canonicalPlan(incoming))
         return merged.copy(
@@ -2168,32 +2143,51 @@ object AiLogic {
         append("desse campo, criando os níveis maiores e os ramos irmãos que ")
         append("faltam, sem lacunas. Exemplo da lógica (produção musical é só um ")
         append("exemplo, não o limite): um vídeo de FL Studio não vira curso ")
-        append("\"FL Studio\"; o curso é Produção Musical / Home Studio, com ramos ")
-        append("Home Studio, DAWs (FL Studio, Ableton Live, Reaper e outras ao ")
-        append("lado), Teoria musical e Mixagem e masterização, e o vídeo fica ")
-        append("em DAWs > FL Studio, no módulo certo. Aplique o mesmo raciocínio ")
+        append("\"FL Studio\"; o curso é Música. Dentro dele, Produção Musical ")
+        append("e Home Studio são RAMOS SEPARADOS: Home Studio faz parte da ")
+        append("música, mas não vai junto no título do curso, porque são coisas ")
+        append("diferentes — produção é fazer a música (DAWs como FL Studio, ")
+        append("Ableton Live e Reaper ao lado, teoria, mixagem), home studio é o ")
+        append("espaço e os equipamentos (interface, microfone, acústica, ")
+        append("gravação). O vídeo fica em Produção Musical > DAWs > FL Studio, ")
+        append("no módulo certo. NUNCA junte coisas diferentes num título só com ")
+        append("barra (nada de \"Produção Musical / Home Studio\"): o título é UM ")
+        append("assunto maior e cada coisa diferente vira um ramo separado dentro ")
+        append("dele. Aplique o mesmo raciocínio ")
         append("a qualquer campo: linguagem dentro de Programação, ferramenta de ")
         append("desenho dentro de Design, instrumento dentro de Música, e assim ")
         append("por diante, mesmo que você nunca tenha visto a matéria.\n")
         if (existingPlan != null) {
             append("\nEste curso já existe no aparelho e é UM curso só deste campo. ")
-            append("Em CURSO, responda exatamente \"${existingPlan.title}\" — não invente ")
+            append("Em CURSO, responda exatamente ")
+            append("\"${CourseLogic.cleanCourseTitle(existingPlan.title)}\" — não invente ")
             append("nome variante nem crie outro curso do mesmo campo. Reuse esta ")
             append("árvore; se este vídeo traz assunto relacionado que ainda não está ")
             append("nela, EXPANDA a árvore: acrescente os ramos/módulos/aulas que ")
             append("faltam acima, antes, depois ou ao lado, na ordem de aprendizado, ")
             append("preenchendo as lacunas para o curso ficar completo:\n")
-            append("Curso: ${existingPlan.title}\n")
+            append("Curso: ${CourseLogic.cleanCourseTitle(existingPlan.title)} ")
+            append("(${existingPlan.modules.sumOf { it.lessons.size }} aulas já ")
+            append("guardadas; a lista abaixo é resumida para caber no pedido, ")
+            append("mas a estrutura completa guardada é preservada na fusão — ")
+            append("devolva a árvore completa do campo ou a expansão dela, sem ")
+            append("apagar nem resumir o que já existe)\n")
             existingPlan.modules.forEachIndexed { mi, m ->
                 val path = existingPlan.moduleBranchPaths.getOrNull(mi).orEmpty()
                 val prefix = (path + m.title).joinToString(" > ")
-                append("- $prefix: ${m.lessons.joinToString("; ") { it.title }}\n")
+                val shown = m.lessons.take(4).joinToString("; ") { it.title }
+                val rest = if (m.lessons.size > 4)
+                    "; ... (+${m.lessons.size - 4} aulas guardadas)" else ""
+                append("- $prefix: $shown$rest\n")
             }
         }
         append("\nResponda SOMENTE neste formato exato, em português, sem texto fora dele:\n")
-        append("CURSO: nome curto do assunto maior (o campo, não a ferramenta)\n")
+        append("CURSO: nome curto do assunto maior (o campo, não a ferramenta; ")
+        append("UM assunto só, nunca título composto com barra juntando coisas ")
+        append("diferentes — coisa diferente é ramo separado)\n")
         append("RAMO: caminho de ramos até o tema do vídeo, separado por > ")
-        append("(ex.: DAWs > FL Studio); deixe vazio só se o vídeo for do campo inteiro\n")
+        append("(ex.: Produção Musical > DAWs > FL Studio); deixe vazio só se o ")
+        append("vídeo for do campo inteiro\n")
         append("MODULO: assunto do módulo deste vídeo (sem escrever \"Módulo 1\")\n")
         append("AULA: nome curto desta aula\n")
         append("ESTRUTURA:\n")
@@ -2206,10 +2200,17 @@ object AiLogic {
         append("00:00-01:20 Pular: propaganda/intro | Trecho de enrolação, pule para o próximo tópico\n")
         append("01:20 Título do tópico | Passo concreto um; Passo concreto dois \$ comando (se houver)\n")
         append("04:30 Próximo tópico | Passo concreto um; Passo concreto dois\n")
-        append("\nRegras da estrutura: árvore completa do campo, sem lacunas, com ")
-        append("o que vem antes (fundamentos), os ramos irmãos ao lado e o que vem ")
-        append("depois (próximos passos/avançado); 6 a 14 linhas de estrutura, ")
-        append("2 a 4 aulas por módulo; cada linha é o caminho ramo > sub-ramo > ")
+        append("\nRegras da estrutura: monte um CURSO DE VERDADE, completo e ")
+        append("detalhado, sem limite pequeno: um curso completo pode ter 100 ")
+        append("aulas ou mais e não fica limitado a 13/15 aulas nem a poucas ")
+        append("linhas. Use quantos ramos, módulos e aulas a matéria pedir para ")
+        append("cobrir o campo inteiro sem lacunas — o que vem antes ")
+        append("(fundamentos), os ramos irmãos ao lado e o que vem depois ")
+        append("(próximos passos/avançado) —, expandindo conforme vídeos novos ")
+        append("chegam. Cada módulo tem quantas aulas o assunto dele pedir ")
+        append("(geralmente 4 a 10, mais se necessário), cada aula com nome ")
+        append("específico do conteúdo, nada de aula genérica para encher. ")
+        append("Cada linha é o caminho ramo > sub-ramo > ")
         append("módulo; nome de ramo/módulo é o assunto (\"Ritmo e batida\"), nunca ")
         append("\"Módulo 1\"/\"Módulo 2\"; a aula deste vídeo tem que estar na ")
         append("estrutura, no ramo e módulo certos. Se o campo for pequeno e não ")
@@ -2311,7 +2312,6 @@ object AiLogic {
     fun parseRecognition(text: String): AiRecognition? {
         var course = ""; var branch = ""; var module = ""; var lesson = ""
         var branches = listOf<PlannedBranch>()
-        var structureLines = 0
         val topicLines = mutableListOf<String>()
         var section = ""
         for (raw in text.lines()) {
@@ -2340,9 +2340,8 @@ object AiLogic {
                 val path = segments.dropLast(1)
                 val lessons = line.substringAfter(':').split(';', ',')
                     .map { CourseLogic.cleanLessonTitle(it.trim().trim('*', '`', '.', ' ')) }
-                    .filter { it.length >= 2 }.distinct().take(8)
-                if (lessons.isNotEmpty() && structureLines < 20) {
-                    structureLines++
+                    .filter { it.length >= 2 }.distinct()
+                if (lessons.isNotEmpty()) {
                     branches = insertModule(branches, path, PlannedModule(modTitle,
                         lessons.map { PlannedLesson(it, lessonKeywords(it)) }))
                 }
@@ -2352,7 +2351,7 @@ object AiLogic {
             }
         }
         val chapters = TutorialLogic.parseManualChapters(topicLines.joinToString("\n"))
-            .distinctBy { it.startSeconds }.take(12)
+            .distinctBy { it.startSeconds }
         if (course.isEmpty() || chapters.isEmpty()) return null
         module = CourseLogic.cleanModuleTitle(module)
         lesson = CourseLogic.cleanLessonTitle(lesson).ifEmpty { chapters.first().title }

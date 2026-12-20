@@ -355,7 +355,10 @@ object AiClient {
                   existingPlan: CoursePlan? = null,
                   transcript: String = ""): AiRecognition {
         val prompt = AiLogic.buildPrompt(tutorial, description, existingPlan, transcript)
-        val text = if (provider == "nvidia") askNvidia(key, prompt) else askGemini(key, prompt)
+        // Curso completo pode passar de 100 aulas: saída longa e mais
+        // tempo de espera, para a estrutura não vir cortada no meio.
+        val text = if (provider == "nvidia") askNvidia(key, prompt, 16384, 120000)
+            else askGemini(key, prompt, 16384, 120000)
         return AiLogic.parseRecognition(text)
             ?: throw RuntimeException("A IA não retornou tópicos utilizáveis. Tente de novo.")
     }
@@ -376,17 +379,20 @@ object AiClient {
         return chapters
     }
 
-    private fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
-        try { return postOrThrow(url, headers, body) }
+    private fun post(url: String, headers: Map<String, String>, body: JSONObject,
+                     readTimeoutMs: Int = 30000): JSONObject {
+        try { return postOrThrow(url, headers, body, readTimeoutMs) }
         catch (e: RuntimeException) { throw e }
         catch (e: Exception) {
             throw RuntimeException("Sem internet ou a IA não respondeu. Tente de novo.")
         }
     }
 
-    private fun postOrThrow(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
+    private fun postOrThrow(url: String, headers: Map<String, String>, body: JSONObject,
+                            readTimeoutMs: Int = 30000): JSONObject {
         val conn = URL(url).openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 30000
+        conn.requestMethod = "POST"; conn.connectTimeout = 20000
+        conn.readTimeout = readTimeoutMs
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
@@ -404,24 +410,31 @@ object AiClient {
         return JSONObject(text)
     }
 
-    private fun askGemini(key: String, prompt: String): String {
+    private fun askGemini(key: String, prompt: String,
+                          maxOutputTokens: Int? = null,
+                          readTimeoutMs: Int = 30000): String {
         val body = JSONObject().put("contents", JSONArray().put(
             JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+        if (maxOutputTokens != null) body.put("generationConfig",
+            JSONObject().put("maxOutputTokens", maxOutputTokens))
         val json = post(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
-            mapOf("x-goog-api-key" to key), body)
+            mapOf("x-goog-api-key" to key), body, readTimeoutMs)
         return json.optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
             ?.optString("text")?.takeIf { it.isNotBlank() }
             ?: throw RuntimeException("A IA não retornou texto.")
     }
 
-    private fun askNvidia(key: String, prompt: String): String {
+    private fun askNvidia(key: String, prompt: String,
+                          maxOutputTokens: Int? = null,
+                          readTimeoutMs: Int = 30000): String {
         val body = JSONObject()
             .put("model", "nvidia/nemotron-3.5-lightning-30b-a3b")
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        if (maxOutputTokens != null) body.put("max_tokens", maxOutputTokens)
         val json = post("https://integrate.api.nvidia.com/v1/chat/completions",
-            mapOf("Authorization" to "Bearer $key"), body)
+            mapOf("Authorization" to "Bearer $key"), body, readTimeoutMs)
         return json.optJSONArray("choices")?.optJSONObject(0)
             ?.optJSONObject("message")?.optString("content")?.takeIf { it.isNotBlank() }
             ?: throw RuntimeException("A IA não retornou texto.")
