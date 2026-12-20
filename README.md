@@ -56,9 +56,19 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   API/Node, React, Figma, JavaScript, Android/Kotlin, Excel) têm mapa de
   conteúdo próprio e o vídeo entra por palavras-chave do título/tema
   pesquisado; tema desconhecido ganha a estrutura genérica (Primeiros
-  passos, Fundamentos, Prática, Aprofundamento, Avançado). Vídeo novo do
-  mesmo tema entra no módulo certo, sem duplicar curso. Tutoriais já
-  salvos viram aulas automaticamente, sem perder capítulos/concluído.
+  passos, Fundamentos, Prática, Aprofundamento, Avançado). **Um curso só
+  por matéria**: a identidade é a matéria normalizada, não o nome exato
+  que a IA gerou ("Produção Musical com FL Studio" e "Produção Musical
+  no FL Studio" são o mesmo curso), e cursos duplicados já guardados se
+  fundem automaticamente ao abrir o app, unindo módulos/aulas sem perder
+  vídeo, capítulos nem concluído. Vídeo novo da mesma matéria completa o
+  curso; se traz assunto relacionado que a hierarquia ainda não tinha, o
+  curso **expande**: os módulos/aulas que faltam entram antes/depois na
+  ordem de aprendizado, preenchendo as lacunas para ficar completo, em
+  vez de criar curso separado — vale para a IA e para as regras. Nome de
+  módulo é o assunto ("Módulo 1 — Primeiros passos"), nunca
+  "Módulo 1 — Módulo 1 (mais básico)". Tutoriais já salvos viram aulas
+  automaticamente, sem perder capítulos/concluído.
 - Tutorial de exemplo (API REST Node/Express) pré-carregado **já com
   vídeo real ligado**, editável em menu de opções, em Editar capítulos.
 - Tutoriais, progresso e histórico de perguntas ficam só no aparelho.

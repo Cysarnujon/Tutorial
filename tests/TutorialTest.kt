@@ -279,6 +279,213 @@ class TutorialTest {
         assertFalse(CourseLogic.hasGenericChapters(TutorialLogic.sampleTutorial()))
     }
 
+    // Print do Fernando: "Produção Musical com FL Studio" (1 de 15) e
+    // "Produção Musical no FL Studio" (1 de 13) eram DOIS cursos da mesma
+    // matéria. Tem que ser um curso só, completo, com módulos limpos.
+    private fun flStudioRecognition(course: String, module: String, lesson: String,
+                                    structure: String) = AiLogic.parseRecognition("""
+        CURSO: $course
+        MODULO: $module
+        AULA: $lesson
+        ESTRUTURA:
+        $structure
+        TOPICOS:
+        00:00 Começo | Passo um
+        02:00 Meio | Passo dois
+    """.trimIndent())!!
+
+    @Test fun duplicateAiCourseNamesMergeIntoOneCompleteCourse() {
+        val first = flStudioRecognition(
+            "Produção Musical com FL Studio", "Módulo 2", "Usando o step sequencer", """
+            - Módulo 1 (mais básico): Conhecendo a interface; Configurando o áudio; Ajustando o BPM
+            - Módulo 2: Criando o primeiro pattern; Usando o step sequencer; Organizando o rack
+            - Módulo 3: Introdução ao piano roll; Criando melodias
+            """.trimIndent())
+        val second = flStudioRecognition(
+            "Produção Musical no FL Studio", "Mixagem", "Mixando os canais", """
+            - Primeiros passos: Instalando o FL Studio; Conhecer a interface
+            - Ritmo e batida: Ritmo e divisão de tempo; Montando a batida
+            - Mixagem: Mixando os canais; Masterização e exportar
+            """.trimIndent())
+        // Nome variante, mesma matéria: mesmo id de curso.
+        assertEquals(first.plan.id, second.plan.id)
+        assertEquals("ia-fl-studio", first.plan.id)
+        assertEquals(CourseLogic.subjectKey("Produção Musical com FL Studio"),
+            CourseLogic.subjectKey("Produção Musical no FL Studio"))
+
+        val v1 = savedVideo("fl-a", "Step sequencer no FL Studio", "produção musical")
+            .copy(chapters = first.chapters, courseId = "ia-producao-musical-com-fl-studio",
+                moduleTitle = "Módulo 2", lessonTitle = first.lessonTitle)
+        val v2 = savedVideo("fl-b", "Mixagem no FL Studio", "FL Studio")
+            .copy(chapters = second.chapters, courseId = "ia-producao-musical-no-fl-studio",
+                moduleTitle = second.moduleTitle, lessonTitle = second.lessonTitle)
+        // Planos guardados com os ids/nomes antigos duplicados.
+        val storedFirst = first.plan.copy(id = "ia-producao-musical-com-fl-studio",
+            title = "Produção Musical com FL Studio")
+        val storedSecond = second.plan.copy(id = "ia-producao-musical-no-fl-studio",
+            title = "Produção Musical no FL Studio")
+        val courses = CourseLogic.buildCourses(listOf(v1, v2),
+            listOf(storedFirst, storedSecond))
+        assertEquals(1, courses.size)
+        val course = courses[0]
+        assertEquals("FL Studio", course.title)
+        assertEquals(2, course.savedCount)
+        // Completo: união das duas hierarquias (+ mapa pronto), sem duplicar aula.
+        assertTrue(course.plannedCount >= 15)
+        val plannedTitles = course.modules.flatMap { it.lessons }
+            .map { TutorialLogic.normalize(it.title) }
+        assertEquals(plannedTitles.size, plannedTitles.distinct().size)
+        // Módulo com nome do assunto, nunca "Módulo 1 — Módulo 1 (mais básico)".
+        assertTrue(course.modules.none {
+            it.title.contains("Módulo") || it.title.contains("básico)")
+        })
+        assertEquals("Primeiros passos", course.modules[0].title)
+        assertTrue(course.modules.any { it.title == "Ritmo e batida" })
+        // Os dois vídeos salvos estão no mesmo curso, na ordem do conteúdo.
+        val savedIds = course.modules.flatMap { it.lessons }
+            .filter { it.tutorial != null }.map { it.tutorial!!.id }
+        assertEquals(listOf("fl-a", "fl-b"), savedIds)
+    }
+
+    @Test fun migrationMergesStoredDuplicatesPreservingVideos() {
+        val first = flStudioRecognition(
+            "Produção Musical com FL Studio", "Módulo 1 (mais básico)",
+            "Conhecendo a interface", """
+            - Módulo 1 (mais básico): Conhecendo a interface; Configurando o áudio
+            - Módulo 2: Criando o primeiro pattern
+            """.trimIndent())
+        val second = flStudioRecognition(
+            "Produção Musical no FL Studio", "Ritmo e batida",
+            "Ritmo e divisão de tempo", """
+            - Primeiros passos: Instalando o FL Studio
+            - Ritmo e batida: Ritmo e divisão de tempo; Montando a batida
+            """.trimIndent())
+        val v1 = savedVideo("fl-a", "Interface do FL Studio", "FL Studio")
+            .copy(chapters = first.chapters, courseId = "ia-producao-musical-com-fl-studio",
+                moduleTitle = "Módulo 1 (mais básico)", lessonTitle = first.lessonTitle)
+        val v2 = savedVideo("fl-b", "Ritmo no FL Studio", "FL Studio")
+            .copy(chapters = second.chapters, courseId = "ia-producao-musical-no-fl-studio",
+                moduleTitle = second.moduleTitle, lessonTitle = second.lessonTitle)
+        val stored = listOf(
+            first.plan.copy(id = "ia-producao-musical-com-fl-studio",
+                title = "Produção Musical com FL Studio"),
+            second.plan.copy(id = "ia-producao-musical-no-fl-studio",
+                title = "Produção Musical no FL Studio"))
+        val (tutorials, plans) = CourseLogic.migrateCourses(listOf(v1, v2), stored)
+        assertEquals(1, plans.size)
+        assertEquals("FL Studio", plans[0].title)
+        // Vídeos reapontados para o curso único, capítulos intactos
+        // (concluído é por id do tutorial, que não muda).
+        assertTrue(tutorials.all { it.courseId == plans[0].id })
+        assertEquals(v1.chapters, tutorials[0].chapters)
+        assertEquals(v2.chapters, tutorials[1].chapters)
+        assertEquals("Primeiros passos", tutorials[0].moduleTitle)
+        assertEquals("Ritmo e batida", tutorials[1].moduleTitle)
+        // E a tela mostra um curso só com os dois vídeos.
+        val courses = CourseLogic.buildCourses(tutorials, plans)
+        assertEquals(1, courses.size)
+        assertEquals(2, courses[0].savedCount)
+    }
+
+    @Test fun aiExpansionFillsGapsAroundRelatedContent() {
+        // Curso existente sem teoria nem repertório; vídeo novo traz os dois
+        // assuntos relacionados e o curso EXPANDE preenchendo as lacunas,
+        // na ordem de aprendizado, sem perder o que já tinha.
+        val existing = AiLogic.parseRecognition("""
+            CURSO: Violão
+            MODULO: Ritmo e levadas
+            AULA: Levada de samba no violão
+            ESTRUTURA:
+            - Primeiros passos: Conhecer o violão; Primeiros acordes
+            - Ritmo e levadas: Batida básica; Levada de samba no violão
+            TOPICOS:
+            00:00 O padrão da levada | Ouça a contagem
+        """.trimIndent())!!.plan
+        val incoming = AiLogic.parseRecognition("""
+            CURSO: Curso de Violão
+            MODULO: Teoria musical
+            AULA: Escalas e campo harmônico
+            ESTRUTURA:
+            - Primeiros passos: Conhecer o violão; Primeiros acordes
+            - Teoria musical: Notas no braço do violão; Escalas e campo harmônico
+            - Ritmo e levadas: Batida básica; Levada de samba no violão
+            - Repertório: Tocar a primeira música completa
+            TOPICOS:
+            00:00 O campo harmônico | Monte os acordes da tonalidade
+        """.trimIndent())!!.plan
+        val merged = CourseLogic.mergeAiPlan(existing, incoming)
+        assertEquals("Violão", merged.title)
+        assertEquals(
+            listOf("Primeiros passos", "Teoria musical", "Ritmo e levadas", "Repertório"),
+            merged.modules.map { it.title })
+        assertTrue(merged.modules[1].lessons.any { it.title == "Notas no braço do violão" })
+        assertTrue(merged.modules[2].lessons.any { it.title == "Levada de samba no violão" })
+    }
+
+    @Test fun rulesExpansionAddsRelatedModuleWithSurroundingLessons() {
+        // Sem IA: assunto relacionado novo (sound design) expande o curso
+        // de FL Studio com as aulas que faltam ao redor do vídeo salvo.
+        val ritmo = savedVideo("fl1", "Ritmo e Divisão de Tempo (Tutorial FL Studio #5)",
+            "FL Studio")
+        val soundDesign = savedVideo("fl9", "Sound design com Serum no FL Studio",
+            "FL Studio sound design")
+        val courses = CourseLogic.buildCourses(listOf(ritmo, soundDesign))
+        assertEquals(1, courses.size)
+        val course = courses[0]
+        val expansion = course.modules.firstOrNull {
+            it.title.contains("Sound design", ignoreCase = true)
+        }
+        assertNotNull(expansion)
+        // Lacunas preenchidas: fundamentos antes, prática depois do vídeo.
+        assertEquals(3, expansion!!.lessons.size)
+        assertNull(expansion.lessons[0].tutorial)
+        assertEquals("fl9", expansion.lessons[1].tutorial!!.id)
+        assertNull(expansion.lessons[2].tutorial)
+        // No lugar certo: depois da produção, antes da mixagem/finalização.
+        val titles = course.modules.map { it.title }
+        assertTrue(titles.indexOf(expansion.title) <
+            titles.indexOf("Mixagem e finalização"))
+        assertTrue(titles.indexOf(expansion.title) >
+            titles.indexOf("Ritmo e batida"))
+    }
+
+    @Test fun moduleNamesAreCleanedAndInferred() {
+        assertEquals("", CourseLogic.cleanModuleTitle("Módulo 1 (mais básico)"))
+        assertEquals("", CourseLogic.cleanModuleTitle("Módulo 2"))
+        assertEquals("Ritmo e batida",
+            CourseLogic.cleanModuleTitle("Módulo 2 — Ritmo e batida"))
+        assertEquals("Primeiros passos",
+            CourseLogic.cleanModuleTitle("Primeiros passos"))
+        // Dois nomes diferentes da mesma matéria caem num curso só.
+        assertEquals(AiLogic.courseIdFor("Produção Musical com FL Studio"),
+            AiLogic.courseIdFor("Produção Musical no FL Studio"))
+        assertEquals(AiLogic.courseIdFor("Curso de Violão"),
+            AiLogic.courseIdFor("Violão para iniciantes"))
+    }
+
+    @Test fun emptyLessonSearchesByLessonNameWithSubjectContext() {
+        // Tocar numa aula sem vídeo pesquisa o nome da aula + matéria,
+        // nunca só o nome do curso.
+        assertEquals("Ajustando o BPM FL Studio",
+            CourseLogic.lessonSearchQuery("FL Studio", "Ajustando o BPM"))
+        assertEquals("Primeiros acordes Violão",
+            CourseLogic.lessonSearchQuery("Violão", "Primeiros acordes"))
+        // Matéria já citada na aula não duplica.
+        assertEquals("Instalar e configurar o FL Studio",
+            CourseLogic.lessonSearchQuery("FL Studio", "Instalar e configurar o FL Studio"))
+        // Na tela do curso, o placeholder carrega essa consulta.
+        val fl = savedVideo("fl1", "Ritmo e Divisão de Tempo (Tutorial FL Studio #5)",
+            "bom FL Studio")
+        val course = CourseLogic.buildCourses(listOf(fl))[0]
+        val placeholder = course.modules.flatMap { it.lessons }
+            .first { it.title == "Montar a batida com drums" }
+        assertNull(placeholder.tutorial)
+        assertEquals("Montar a batida com drums FL Studio", placeholder.searchQuery)
+        assertTrue(course.modules.flatMap { it.lessons }
+            .filter { it.tutorial == null }
+            .all { it.searchQuery.startsWith(it.title) })
+    }
+
     @Test fun formatTimeWorks() {
         assertEquals("01:15", TutorialLogic.formatTime(75))
         assertEquals("12:40", TutorialLogic.formatTime(760))

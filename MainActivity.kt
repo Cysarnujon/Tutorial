@@ -81,6 +81,16 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         tutorials = TutorialStore.loadTutorials(this)
         aiPlans = TutorialStore.loadAiPlans(this)
+        // Migração: cursos duplicados da mesma matéria (nomes variantes da
+        // IA) se fundem num curso só, completo, sem perder vídeo/concluído.
+        val (migratedTutorials, migratedPlans) =
+            CourseLogic.migrateCourses(tutorials, aiPlans)
+        if (migratedTutorials != tutorials || migratedPlans != aiPlans) {
+            tutorials = migratedTutorials.toMutableList()
+            aiPlans = migratedPlans.toMutableList()
+            TutorialStore.saveTutorials(this, tutorials)
+            TutorialStore.saveAiPlans(this, aiPlans)
+        }
         done = TutorialStore.doneSet(this)
         // Abre na tela inicial; resultado só depois da pesquisa.
         showHome()
@@ -570,10 +580,11 @@ class MainActivity : Activity() {
         generatingTopicsId = t.id
         if (current?.id == t.id && ::content.isInitialized && !onHome && !onCourses)
             renderContent()
-        val existingPlan = aiPlans.firstOrNull { it.id == t.courseId }
-            ?: aiPlans.firstOrNull { plan ->
-                CourseLogic.planFor(t, aiPlans).id == plan.id
-            }
+        // Curso que já existe da mesma matéria (IA ou mapa pronto): a IA
+        // reusa e expande esse curso, sem inventar nome variante.
+        val foundPlan = CourseLogic.planFor(t, aiPlans)
+        val existingPlan = if (foundPlan.id.startsWith("ia-") ||
+            CourseLogic.knownCourses.any { it.id == foundPlan.id }) foundPlan else null
         Thread {
             val result = try {
                 Result.success(AiClient.recognize(provider, key, t, description, existingPlan))
@@ -583,19 +594,30 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (generatingTopicsId == t.id) generatingTopicsId = null
                 result.onSuccess { rec ->
-                    val merged = CourseLogic.mergeAiPlan(
-                        aiPlans.firstOrNull { it.id == rec.plan.id }, rec.plan)
-                    aiPlans.removeAll { it.id == merged.id }
+                    // Um curso só por matéria: funde com o que já existe da
+                    // mesma matéria (mesmo com nome variante) e expande as
+                    // lacunas com o conteúdo relacionado novo.
+                    val merged = CourseLogic.mergeAiPlan(existingPlan, rec.plan)
+                    aiPlans.removeAll {
+                        CourseLogic.subjectKey(it.title) ==
+                            CourseLogic.subjectKey(merged.title)
+                    }
                     aiPlans.add(0, merged)
                     TutorialStore.saveAiPlans(this, aiPlans)
+                    val mergedModule = merged.modules.firstOrNull { mod ->
+                        mod.lessons.any {
+                            TutorialLogic.normalize(it.title) ==
+                                TutorialLogic.normalize(rec.lessonTitle)
+                        }
+                    }?.title ?: rec.moduleTitle
                     val idx = tutorials.indexOfFirst { it.id == t.id }
                     if (idx >= 0) {
                         val old = tutorials[idx]
                         val updated = old.copy(
                             chapters = if (replaceChapters) rec.chapters else old.chapters,
-                            topic = old.topic.ifBlank { rec.courseTitle },
+                            topic = old.topic.ifBlank { merged.title },
                             courseId = merged.id,
-                            moduleTitle = rec.moduleTitle,
+                            moduleTitle = mergedModule,
                             lessonTitle = rec.lessonTitle)
                         tutorials[idx] = updated
                         TutorialStore.saveTutorials(this, tutorials)
@@ -604,7 +626,7 @@ class MainActivity : Activity() {
                             expanded.clear(); expanded += 0
                         }
                     }
-                    toast("Tópicos prontos: Curso ${rec.courseTitle} · ${rec.moduleTitle}")
+                    toast("Tópicos prontos: Curso ${merged.title} · $mergedModule")
                 }.onFailure { e ->
                     toast(e.message ?: "A IA não conseguiu gerar os tópicos.")
                 }
