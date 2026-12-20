@@ -37,7 +37,12 @@ object TutorialStore {
                 }
                 out += Tutorial(o.optString("id"), o.optString("title"), o.optString("videoId"), chs)
             }
-            if (out.isEmpty()) mutableListOf(TutorialLogic.sampleTutorial()) else out
+            if (out.isEmpty()) mutableListOf(TutorialLogic.sampleTutorial())
+            else out.map {
+                // Exemplo salvo por versão antiga sem vídeo: liga o vídeo do exemplo.
+                if (it.id == "exemplo-node-express" && it.videoId.isEmpty())
+                    TutorialLogic.sampleTutorial() else it
+            }.toMutableList()
         } catch (e: Exception) { mutableListOf(TutorialLogic.sampleTutorial()) }
     }
 

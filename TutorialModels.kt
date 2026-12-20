@@ -129,7 +129,8 @@ object TutorialLogic {
     fun sampleTutorial(): Tutorial = Tutorial(
         id = "exemplo-node-express",
         title = "Como criar uma API REST com Node.js e Express (Passo a Passo)",
-        videoId = "",
+        // Vídeo real incorporável (verificado via oEmbed) para abrir igual ao mockup.
+        videoId = "Ck6jeo-aKPU",
         chapters = listOf(
             TutorialChapter("Instalar Node.js & Dependências", 75, listOf(
                 TutorialStep("Baixe o Node.js v20 LTS no site oficial"),

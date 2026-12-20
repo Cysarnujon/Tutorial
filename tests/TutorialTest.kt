@@ -54,6 +54,10 @@ class TutorialTest {
         assertNull(TutorialLogic.localAnswer(t, "qual a capital da França?"))
     }
 
+    @Test fun sampleHasRealVideo() {
+        assertTrue(TutorialLogic.sampleTutorial().videoId.isNotEmpty())
+    }
+
     @Test fun formatTimeWorks() {
         assertEquals("01:15", TutorialLogic.formatTime(75))
         assertEquals("12:40", TutorialLogic.formatTime(760))

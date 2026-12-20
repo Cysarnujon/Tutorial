@@ -6,23 +6,26 @@ responde pelo conteúdo do tutorial (e com IA opcional).
 
 ## Como funciona
 
-- **Tela principal** igual ao mockup: topo "TutorialAI Chatbot" com
-  salvos/histórico/configurações, player YouTube embutido (WebView embed,
-  com tela cheia), título, chips de tópicos e capítulos numerados com tempo.
+- **Tela principal** igual ao mockup: topo compacto "TutorialAI Chatbot"
+  numa linha com ícones pequenos (salvos/histórico/⋮), player YouTube
+  **fixo no topo** com o título sobreposto (só tópicos/capítulos rolam),
+  chips pequenos e capítulos compactos numerados com tempo. Adicionar/
+  editar/IA ficam no menu ⋮. Insets respeitam barra de status, botões do
+  Android e teclado.
 - **Capítulos**: tocar no capítulo ou no chip pula o vídeo para aquele
   instante. Capítulo aberto mostra os passos numerados, **Copiar Comando**
   nos passos com comando e checkbox **Concluído** (persistido).
 - **Adicionar tutorial**: cole o link do YouTube. Capítulos vêm da
   descrição colada (linhas `01:15 Título`) ou do cadastro manual:
   `01:15 Título | Passo um; Passo dois $ npm init -y` (depois do `$`
-  é o comando copiável). Editar/excluir em ✏️.
+  é o comando copiável). Editar/excluir em ⋮ → Editar capítulos.
 - **Chatbot**: campo embaixo com microfone. Sem chave, responde buscando
   nos capítulos/passos e diz honestamente quando não acha. Com chave
-  **Gemini ou NVIDIA** colada em ⚙️ (criptografada só no aparelho, uma IA
+  **Gemini ou NVIDIA** colada em ⋮ → IA do chatbot (criptografada só no aparelho, uma IA
   por vez, padrão do Nexa), responde com IA usando o conteúdo do tutorial
   como contexto.
-- Tutorial de exemplo (API REST Node/Express) pré-carregado e editável:
-  cole o link do vídeo em ✏️ para ligar o player.
+- Tutorial de exemplo (API REST Node/Express) pré-carregado **já com
+  vídeo real ligado**, editável em ⋮ → Editar capítulos.
 - Tutoriais, progresso e histórico de perguntas ficam só no aparelho.
 
 ## Limites honestos
