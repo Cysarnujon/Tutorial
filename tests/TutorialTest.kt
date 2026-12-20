@@ -109,6 +109,74 @@ class TutorialTest {
         assertFalse(TutorialLogic.isEmbedBlockedError(100))
     }
 
+    private fun savedVideo(id: String, title: String, topic: String = "") = Tutorial(
+        id, title, "dQw4w9WgXcQ",
+        listOf(TutorialChapter("Início", 0, listOf(TutorialStep("Assista ao vídeo")))), topic)
+
+    @Test fun oneSavedVideoBuildsWholeCourseHierarchy() {
+        // Um vídeo só (o do print do Fernando) já monta o curso inteiro.
+        val fl = savedVideo("fl1", "Ritmo e Divisão de Tempo (Tutorial FL Studio #5)", "bom FL Studio")
+        val courses = CourseLogic.buildCourses(listOf(fl))
+        assertEquals(1, courses.size)
+        val course = courses[0]
+        assertEquals("FL Studio", course.title)
+        assertEquals(5, course.modules.size)
+        assertEquals("Primeiros passos", course.modules[0].title)
+        assertEquals("Ritmo e batida", course.modules[1].title)
+        assertEquals(1, course.savedCount)
+        assertTrue(course.plannedCount > 10)
+        // A aula salva cai no lugar certo do conteúdo, não na ordem de salvar.
+        val saved = course.modules.flatMap { it.lessons }.filter { it.tutorial != null }
+        assertEquals(1, saved.size)
+        assertEquals("Ritmo e batida", saved[0].moduleTitle)
+        assertEquals(3, saved[0].number)
+        // O resto é estrutura pesquisável, sem vídeo ainda.
+        val placeholders = course.modules.flatMap { it.lessons }.filter { it.tutorial == null }
+        assertEquals(course.plannedCount - 1, placeholders.size)
+        assertTrue(placeholders.all { it.searchQuery.contains("FL Studio") })
+        assertEquals("Curso FL Studio · Ritmo e batida · Aula 03",
+            CourseLogic.placementLabel(listOf(fl), fl))
+    }
+
+    @Test fun sameThemeJoinsSameCourseInLearningOrder() {
+        // Salva o avançado primeiro: a ordem continua básico -> avançado,
+        // sem duplicar o curso.
+        val master = savedVideo("fl2", "Masterização no FL Studio: exportar a música", "FL Studio")
+        val ritmo = savedVideo("fl1", "Ritmo e Divisão de Tempo (Tutorial FL Studio #5)", "FL Studio")
+        val intro = savedVideo("fl3", "FL Studio para iniciante: conhecer a interface", "FL Studio")
+        val courses = CourseLogic.buildCourses(listOf(master, ritmo, intro))
+        assertEquals(1, courses.size)
+        val savedNumbers = courses[0].modules.flatMap { it.lessons }
+            .filter { it.tutorial != null }.map { it.tutorial!!.id }
+        assertEquals(listOf("fl3", "fl1", "fl2"), savedNumbers)
+    }
+
+    @Test fun unknownThemeGetsGenericLearningStructure() {
+        val v = savedVideo("v1", "Acordes básicos no violão", "violão")
+        val courses = CourseLogic.buildCourses(listOf(v))
+        assertEquals(1, courses.size)
+        assertEquals("Violão", courses[0].title)
+        assertEquals(
+            listOf("Primeiros passos", "Fundamentos", "Prática", "Aprofundamento", "Avançado"),
+            courses[0].modules.map { it.title })
+        val saved = courses[0].modules.flatMap { it.lessons }.single { it.tutorial != null }
+        assertEquals("Fundamentos", saved.moduleTitle)
+    }
+
+    @Test fun oldSavedTutorialsMigrateWithoutLosingChapters() {
+        // Exemplo antigo (sem topic) vira aula do curso de API, capítulos intactos.
+        val sample = TutorialLogic.sampleTutorial()
+        val courses = CourseLogic.buildCourses(listOf(sample))
+        assertEquals("API com Node.js e Express", courses[0].title)
+        val lesson = courses[0].modules.flatMap { it.lessons }.single { it.tutorial != null }
+        assertEquals(sample.chapters, lesson.tutorial!!.chapters)
+        // Concluído da aula = todos os capítulos marcados.
+        val done = sample.chapters.indices.map { "${sample.id}:$it" }.toSet()
+        assertTrue(CourseLogic.lessonDone(sample, done))
+        assertFalse(CourseLogic.lessonDone(sample, done - "${sample.id}:0"))
+        assertFalse(CourseLogic.lessonDone(sample, emptySet()))
+    }
+
     @Test fun formatTimeWorks() {
         assertEquals("01:15", TutorialLogic.formatTime(75))
         assertEquals("12:40", TutorialLogic.formatTime(760))

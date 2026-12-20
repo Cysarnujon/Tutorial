@@ -13,7 +13,9 @@ data class Tutorial(
     val id: String,
     val title: String,
     val videoId: String,
-    val chapters: List<TutorialChapter>
+    val chapters: List<TutorialChapter>,
+    /** Tema pesquisado quando o vídeo foi salvo (ajuda a achar o curso). */
+    val topic: String = ""
 )
 
 /** Decisão da pesquisa da tela inicial, testável sem Android. */
@@ -220,4 +222,344 @@ object TutorialLogic {
             ))
         )
     )
+}
+
+/**
+ * Estrutura de curso: cada vídeo salvo vira uma AULA de um CURSO,
+ * organizado por hierarquia de conteúdo (curso -> módulos -> aulas),
+ * na ordem de aprendizado (básico -> avançado). Não é por número no
+ * título nem por ordem de salvamento.
+ *
+ * Mesmo com UM vídeo salvo, a hierarquia inteira do curso já aparece:
+ * a aula salva no lugar certo e os demais módulos/aulas como estrutura
+ * ("ainda sem vídeo — pesquisar", tocável para pesquisar aquele tema).
+ *
+ * Sem IA obrigatória: temas conhecidos têm mapa de conteúdo próprio e
+ * a classificação é por palavras-chave do título/tema pesquisado;
+ * tema desconhecido ganha a estrutura genérica de aprendizado.
+ * A classificação é derivada (nada muda no que já está salvo), então
+ * tutoriais antigos viram aulas nos cursos certos sem perder nada.
+ */
+data class PlannedLesson(val title: String, val keywords: List<String>)
+data class PlannedModule(val title: String, val lessons: List<PlannedLesson>)
+data class CoursePlan(
+    val id: String,
+    val title: String,
+    val matchKeywords: List<String>,
+    val modules: List<PlannedModule>
+)
+
+/** Aula na tela do curso: tutorial salvo, ou estrutura ainda sem vídeo. */
+data class CourseLesson(
+    val number: Int,
+    val moduleTitle: String,
+    val title: String,
+    val tutorial: Tutorial?,
+    val searchQuery: String
+)
+data class CourseModuleView(val title: String, val lessons: List<CourseLesson>)
+data class CourseView(
+    val id: String,
+    val title: String,
+    val modules: List<CourseModuleView>,
+    val savedCount: Int,
+    val plannedCount: Int
+)
+
+object CourseLogic {
+    private fun lesson(title: String, vararg keywords: String) =
+        PlannedLesson(title, keywords.toList())
+    private fun module(title: String, vararg lessons: PlannedLesson) =
+        PlannedModule(title, lessons.toList())
+
+    /** Mapas de conteúdo dos temas conhecidos, do básico ao avançado. */
+    val knownCourses: List<CoursePlan> = listOf(
+        CoursePlan("fl-studio", "FL Studio", listOf("fl studio", "fruity loops"), listOf(
+            module("Primeiros passos",
+                lesson("Instalar e configurar o FL Studio", "instalar", "configurar", "configuracao", "setup", "primeiros passos"),
+                lesson("Conhecer a interface", "interface", "conhecer", "channel rack", "playlist", "iniciante", "comecar", "introducao")),
+            module("Ritmo e batida",
+                lesson("Ritmo e divisão de tempo", "ritmo", "divisao de tempo", "compasso", "bpm", "metronomo", "tempo"),
+                lesson("Montar a batida com drums", "batida", "drums", "bateria", "kick", "hi hat", "hihat", "percussao", "beat"),
+                lesson("Groove, swing e humanização", "groove", "swing", "humaniz")),
+            module("Melodia e harmonia",
+                lesson("Piano Roll e melodias", "piano roll", "melodia"),
+                lesson("Acordes, escalas e progressões", "acorde", "escala", "progressao", "harmonia", "campo harmonico"),
+                lesson("Baixo e 808", "baixo", "808", "bass", "sub")),
+            module("Produção e arranjo",
+                lesson("Samples e loops", "sample", "samples", "loop", "loops", "chop"),
+                lesson("Arranjo e estrutura da música", "arranjo", "estrutura", "drop", "intro", "build"),
+                lesson("Automações e efeitos", "automacao", "efeito", "efeitos", "reverb", "delay", "plugin", "plugins")),
+            module("Mixagem e finalização",
+                lesson("Mixagem no mixer", "mixagem", "mixer", "equalizacao", "compressor", "eq", "mix"),
+                lesson("Masterização e exportar a música", "masterizacao", "master", "exportar", "render", "finalizar"))
+        )),
+        CoursePlan("python", "Python", listOf("python"), listOf(
+            module("Primeiros passos",
+                lesson("Instalar o Python e o editor", "instalar", "instalacao", "vs code", "vscode", "configurar"),
+                lesson("Primeiros comandos e variáveis", "variavel", "variaveis", "print", "primeiros comandos", "introducao", "iniciante", "comecar")),
+            module("Fundamentos",
+                lesson("Tipos de dados e operadores", "tipos de dados", "operadores", "string", "strings", "numero", "numeros"),
+                lesson("Condicionais if/else", "condicional", "condicionais", "if else", "if/else"),
+                lesson("Laços for e while", "laco", "lacos", "for", "while", "repeticao")),
+            module("Estruturas e funções",
+                lesson("Listas, tuplas e dicionários", "lista", "listas", "tupla", "dicionario", "dicionarios"),
+                lesson("Funções", "funcao", "funcoes"),
+                lesson("Arquivos e módulos", "arquivo", "arquivos", "modulo", "modulos", "import")),
+            module("Prática e projetos",
+                lesson("Orientação a objetos", "orientacao a objetos", "classe", "classes", "objeto", "poo"),
+                lesson("Projeto prático completo", "projeto", "automacao", "web scraping", "api", "django", "flask")),
+            module("Avançado",
+                lesson("Tópicos avançados e boas práticas", "avancado", "decorator", "decorators", "generator", "async", "testes"))
+        )),
+        CoursePlan("api-node", "API com Node.js e Express",
+            listOf("api rest", "node.js", "nodejs", "express", "node"), listOf(
+            module("Primeiros passos",
+                lesson("Instalar Node.js e dependências", "instalar", "dependencia", "dependencias", "npm init", "npm install"),
+                lesson("Configurar o servidor Express", "servidor", "configurar o servidor", "porta", "index.js")),
+            module("Rotas e dados",
+                lesson("Criar as rotas da API (GET, POST)", "rota", "rotas", "get", "post", "endpoint", "endpoints"),
+                lesson("Banco de dados e CRUD", "banco de dados", "crud", "mongodb", "postgres", "mysql", "prisma")),
+            module("Prática",
+                lesson("Criar uma API REST completa", "criar uma api", "criar api", "api rest completa", "api completa"),
+                lesson("Testar no Postman / Insomnia", "postman", "insomnia", "testar")),
+            module("Avançado",
+                lesson("Autenticação e segurança", "autenticacao", "jwt", "login", "seguranca", "token"),
+                lesson("Publicar a API (deploy)", "deploy", "publicar", "hospedar", "render", "railway"))
+        )),
+        CoursePlan("react", "React", listOf("react", "reactjs", "react.js"), listOf(
+            module("Primeiros passos",
+                lesson("Criar o projeto e conhecer a estrutura", "criar projeto", "vite", "estrutura", "instalar", "introducao", "iniciante"),
+                lesson("Componentes e JSX", "componente", "componentes", "jsx")),
+            module("Fundamentos",
+                lesson("Props e estado (useState)", "props", "usestate", "estado"),
+                lesson("Listas, eventos e formulários", "lista", "listas", "evento", "eventos", "formulario", "formularios"),
+                lesson("useEffect e consumo de API", "useeffect", "consumir api", "fetch", "axios")),
+            module("Prática",
+                lesson("Rotas com React Router", "router", "rotas", "navegacao"),
+                lesson("Projeto prático completo", "projeto", "crud", "aplicacao completa")),
+            module("Avançado",
+                lesson("Contexto, hooks avançados e performance", "context", "contexto", "hooks", "performance", "avancado"))
+        )),
+        CoursePlan("figma", "Figma", listOf("figma"), listOf(
+            module("Primeiros passos",
+                lesson("Conhecer a interface do Figma", "interface", "conhecer", "iniciante", "introducao", "comecar"),
+                lesson("Formas, texto e cores", "formas", "texto", "cores", "tipografia")),
+            module("Layout",
+                lesson("Auto Layout", "auto layout", "autolayout"),
+                lesson("Componentes e variantes", "componente", "componentes", "variante", "variantes")),
+            module("Prática",
+                lesson("Criar uma tela de aplicativo", "tela", "aplicativo", "app", "mobile", "ui design"),
+                lesson("Protótipo clicável", "prototipo", "prototipacao", "interacao")),
+            module("Avançado",
+                lesson("Design system e handoff", "design system", "handoff", "dev mode", "avancado"))
+        )),
+        CoursePlan("javascript", "JavaScript", listOf("javascript", "js "), listOf(
+            module("Primeiros passos",
+                lesson("Primeiros comandos e variáveis", "variavel", "variaveis", "console", "introducao", "iniciante", "comecar"),
+                lesson("Tipos de dados e operadores", "tipos de dados", "operadores", "string", "strings")),
+            module("Fundamentos",
+                lesson("Condicionais e laços", "condicional", "condicionais", "laco", "lacos", "for", "while"),
+                lesson("Funções", "funcao", "funcoes", "arrow"),
+                lesson("Arrays e objetos", "array", "arrays", "objeto", "objetos")),
+            module("Prática",
+                lesson("DOM: mexer na página", "dom", "pagina", "evento", "eventos", "html"),
+                lesson("Projeto prático completo", "projeto", "jogo", "aplicacao")),
+            module("Avançado",
+                lesson("Assíncrono: promessas e fetch", "assincrono", "promise", "promessas", "fetch", "async", "avancado"))
+        )),
+        CoursePlan("kotlin-android", "Android com Kotlin",
+            listOf("kotlin", "android studio", "jetpack compose"), listOf(
+            module("Primeiros passos",
+                lesson("Instalar o Android Studio e criar o projeto", "instalar", "android studio", "criar projeto", "primeiro app"),
+                lesson("Conhecer a estrutura do projeto", "estrutura", "activity", "introducao", "iniciante")),
+            module("Fundamentos",
+                lesson("Telas e layouts", "layout", "layouts", "tela", "telas", "compose", "xml"),
+                lesson("Botões, cliques e navegação", "botao", "botoes", "clique", "navegacao", "intent")),
+            module("Prática",
+                lesson("Listas e dados", "lista", "listas", "recyclerview", "room", "banco de dados"),
+                lesson("Projeto prático completo", "projeto", "aplicativo completo", "app completo")),
+            module("Avançado",
+                lesson("Publicar na Play Store", "play store", "publicar", "apk", "aab", "avancado"))
+        )),
+        CoursePlan("excel", "Excel", listOf("excel", "planilha", "planilhas"), listOf(
+            module("Primeiros passos",
+                lesson("Conhecer a interface e as células", "interface", "celula", "celulas", "iniciante", "introducao", "comecar"),
+                lesson("Formatação básica", "formatacao", "formatar", "cores", "bordas")),
+            module("Fórmulas",
+                lesson("Fórmulas essenciais (SOMA, MÉDIA, SE)", "formula", "formulas", "soma", "media", "funcao se"),
+                lesson("PROCV / PROCX e referências", "procv", "procx", "referencia", "referencias")),
+            module("Prática",
+                lesson("Tabelas e gráficos", "tabela", "tabelas", "grafico", "graficos", "dinamica"),
+                lesson("Planilha prática completa", "planilha completa", "controle", "orcamento", "projeto")),
+            module("Avançado",
+                lesson("Macros e VBA", "macro", "macros", "vba", "avancado", "power query", "dashboard"))
+        ))
+    )
+
+    /** Estrutura genérica de aprendizado para tema sem mapa próprio. */
+    fun genericPlan(courseTitle: String): CoursePlan {
+        val name = courseTitle.trim().ifEmpty { "Novo tema" }
+        return CoursePlan(
+            id = "generico-" + TutorialLogic.normalize(name).replace(Regex("[^a-z0-9]+"), "-").trim('-'),
+            title = name,
+            matchKeywords = emptyList(),
+            modules = listOf(
+                module("Primeiros passos",
+                    lesson("Introdução a $name", "introducao", "iniciante", "comecar", "primeiros passos", "o que e", "conhecer"),
+                    lesson("Instalar e configurar", "instalar", "instalacao", "configurar", "configuracao", "setup")),
+                module("Fundamentos",
+                    lesson("Conceitos essenciais", "conceito", "conceitos", "fundamento", "fundamentos", "basico", "basicos", "essencial", "essenciais"),
+                    lesson("Ferramentas principais", "ferramenta", "ferramentas", "interface", "recursos")),
+                module("Prática",
+                    lesson("Praticar passo a passo", "pratica", "praticar", "exercicio", "passo a passo", "tutorial"),
+                    lesson("Criar o primeiro projeto", "projeto", "criar", "primeiro", "montar")),
+                module("Aprofundamento",
+                    lesson("Técnicas intermediárias", "intermediario", "tecnica", "tecnicas", "aprofundar"),
+                    lesson("Erros comuns e soluções", "erro", "erros", "problema", "problemas", "solucao", "corrigir")),
+                module("Avançado",
+                    lesson("Técnicas avançadas", "avancado", "profissional", "master", "completo"),
+                    lesson("Projeto final completo", "projeto final", "final", "completo", "do zero ao"))
+            )
+        )
+    }
+
+    private fun textOf(t: Tutorial): String =
+        TutorialLogic.normalize(t.topic + " " + t.title)
+
+    private fun keywordScore(text: String, keywords: List<String>): Int =
+        // Palavra inteira: "eq" não casa dentro de "sequência", "for" não casa em "formação".
+        keywords.sumOf { kw ->
+            if (Regex("(?<![a-z0-9])" + Regex.escape(kw) + "(?![a-z0-9])").containsMatchIn(text))
+                kw.length else 0
+        }
+
+    /** Curso de um tutorial: tema conhecido pelo título/tema, senão genérico. */
+    fun planFor(t: Tutorial): CoursePlan {
+        val text = textOf(t) + " " + TutorialLogic.normalize(t.chapters.joinToString(" ") { it.title })
+        var best: CoursePlan? = null; var bestScore = 0
+        for (plan in knownCourses) {
+            // Título/tema pesam mais que capítulos.
+            val score = keywordScore(textOf(t), plan.matchKeywords) * 3 +
+                keywordScore(text, plan.matchKeywords)
+            if (score > bestScore) { bestScore = score; best = plan }
+        }
+        if (best != null && bestScore > 0) return best
+        return genericPlan(courseTitleFor(t))
+    }
+
+    /** Nome do curso genérico a partir do tema pesquisado ou do título limpo. */
+    fun courseTitleFor(t: Tutorial): String {
+        val fromTopic = cleanCourseName(t.topic)
+        if (fromTopic.isNotEmpty()) return fromTopic
+        val cleaned = cleanCourseName(
+            t.title.substringBefore("(").substringBefore("|").substringBefore("-"))
+        return cleaned.ifEmpty { "Meus tutoriais" }
+    }
+
+    private fun cleanCourseName(raw: String): String {
+        var s = raw.trim()
+        val noise = listOf("tutorial", "curso", "aula", "como", "aprender", "passo a passo",
+            "para iniciantes", "iniciante", "completo", "bom", "de", "do", "da")
+        // Remove ruído só das pontas, sem mutilar o nome do tema.
+        var changed = true
+        while (changed && s.isNotEmpty()) {
+            changed = false
+            val norm = TutorialLogic.normalize(s)
+            for (n in noise) {
+                if (norm.startsWith("$n ")) { s = s.drop(n.length).trim(); changed = true }
+                if (TutorialLogic.normalize(s).endsWith(" $n")) {
+                    s = s.dropLast(n.length).trim(); changed = true
+                }
+            }
+        }
+        s = s.trim(' ', '-', ':', '#').take(48).trim()
+        return if (s.isEmpty()) "" else s.replaceFirstChar { it.uppercase() }
+    }
+
+    /**
+     * Lugar da aula na hierarquia: módulo/aula planejada de maior
+     * casamento de palavras-chave no título/tema (capítulos desempatam).
+     * Sem casamento, entra pelo nível (iniciante/avançado) ou no começo,
+     * como aula extra daquele módulo — nunca some da estrutura.
+     */
+    private fun placement(plan: CoursePlan, t: Tutorial): Pair<Int, Int> {
+        val titleText = textOf(t)
+        val chapterText = TutorialLogic.normalize(t.chapters.joinToString(" ") { it.title })
+        var bestModule = -1; var bestLesson = -1; var bestScore = 0
+        plan.modules.forEachIndexed { mi, mod ->
+            mod.lessons.forEachIndexed { li, planned ->
+                val score = keywordScore(titleText, planned.keywords) * 3 +
+                    keywordScore(chapterText, planned.keywords)
+                if (score > bestScore) { bestScore = score; bestModule = mi; bestLesson = li }
+            }
+        }
+        if (bestModule >= 0) return bestModule to bestLesson
+        val levelModule = when {
+            listOf("avancado", "profissional", "master").any { titleText.contains(it) } ->
+                plan.modules.lastIndex
+            listOf("intermediario").any { titleText.contains(it) } ->
+                (plan.modules.size / 2).coerceAtLeast(0)
+            else -> 0
+        }
+        // Aula extra: depois das aulas planejadas daquele módulo.
+        return levelModule to plan.modules[levelModule].lessons.size
+    }
+
+    /**
+     * Monta os cursos a partir dos tutoriais salvos. Um vídeo só já gera
+     * a hierarquia inteira; vídeo novo do mesmo tema entra no módulo
+     * certo, sem duplicar curso. Ordem é a do conteúdo, não a de salvar.
+     */
+    fun buildCourses(tutorials: List<Tutorial>): List<CourseView> {
+        val byPlan = linkedMapOf<String, Pair<CoursePlan, MutableList<Tutorial>>>()
+        for (t in tutorials) {
+            val plan = planFor(t)
+            byPlan.getOrPut(plan.id) { plan to mutableListOf() }.second += t
+        }
+        return byPlan.values.map { (plan, saved) ->
+            // (módulo, aula planejada) -> tutoriais salvos naquele lugar.
+            val placed = mutableMapOf<Pair<Int, Int>, MutableList<Tutorial>>()
+            for (t in saved) placed.getOrPut(placement(plan, t)) { mutableListOf() } += t
+            var number = 0
+            val modules = plan.modules.mapIndexed { mi, mod ->
+                val lessons = mutableListOf<CourseLesson>()
+                mod.lessons.forEachIndexed { li, planned ->
+                    val here = placed[mi to li].orEmpty()
+                    if (here.isEmpty()) {
+                        lessons += CourseLesson(++number, mod.title, planned.title, null,
+                            "${plan.title} ${planned.title}")
+                    } else {
+                        // Mais de um vídeo no mesmo lugar: todos viram aula, na ordem.
+                        for (t in here) lessons += CourseLesson(++number, mod.title, t.title, t,
+                            "${plan.title} ${planned.title}")
+                    }
+                }
+                // Aulas extras (sem lugar planejado) fecham o módulo.
+                for (t in placed[mi to mod.lessons.size].orEmpty())
+                    lessons += CourseLesson(++number, mod.title, t.title, t, plan.title)
+                CourseModuleView(mod.title, lessons)
+            }
+            CourseView(plan.id, plan.title, modules,
+                savedCount = saved.size,
+                plannedCount = plan.modules.sumOf { it.lessons.size })
+        }.sortedWith(compareByDescending<CourseView> { it.savedCount }.thenBy { it.title })
+    }
+
+    /** Onde uma aula salva está: "Curso FL Studio · Ritmo e batida · Aula 03". */
+    fun placementLabel(tutorials: List<Tutorial>, tutorial: Tutorial): String? {
+        for (course in buildCourses(tutorials)) {
+            for (mod in course.modules) {
+                for (lesson in mod.lessons) {
+                    if (lesson.tutorial?.id == tutorial.id)
+                        return "Curso ${course.title} · ${mod.title} · Aula %02d".format(lesson.number)
+                }
+            }
+        }
+        return null
+    }
+
+    /** Aula concluída = todos os capítulos marcados (progresso já existente). */
+    fun lessonDone(t: Tutorial, done: Set<String>): Boolean =
+        t.chapters.isNotEmpty() && t.chapters.indices.all { "${t.id}:$it" in done }
 }

@@ -31,6 +31,24 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   **Gemini ou NVIDIA** colada em menu de opções, em IA do chatbot (criptografada só no aparelho, uma IA
   por vez, padrão do Nexa), responde com IA usando o conteúdo do tutorial
   como contexto.
+- **Meus cursos** (ícone de marcador, menu de opções ou ícone de pessoa
+  na inicial): cada vídeo salvo vira uma **aula** de um **curso**,
+  organizado por hierarquia de conteúdo (curso -> módulos -> aulas) na
+  ordem de aprendizado, do básico ao avançado — não por número no título
+  nem por ordem de salvamento. Mesmo com **um vídeo só** salvo, a
+  estrutura inteira do curso já aparece: a aula salva no lugar certo e
+  os demais módulos/aulas como "Ainda sem vídeo — pesquisar" (tocar
+  pesquisa aquele tema dentro do app e o vídeo escolhido entra naquela
+  aula). Aula salva abre player + tópicos; o marcador de concluído da
+  aula marca todos os capítulos dela. Na tela do vídeo, uma faixa mostra
+  o lugar da aula ("Curso FL Studio · Ritmo e batida · Aula 03").
+  Classificação sem IA obrigatória: temas conhecidos (FL Studio, Python,
+  API/Node, React, Figma, JavaScript, Android/Kotlin, Excel) têm mapa de
+  conteúdo próprio e o vídeo entra por palavras-chave do título/tema
+  pesquisado; tema desconhecido ganha a estrutura genérica (Primeiros
+  passos, Fundamentos, Prática, Aprofundamento, Avançado). Vídeo novo do
+  mesmo tema entra no módulo certo, sem duplicar curso. Tutoriais já
+  salvos viram aulas automaticamente, sem perder capítulos/concluído.
 - Tutorial de exemplo (API REST Node/Express) pré-carregado **já com
   vídeo real ligado**, editável em menu de opções, em Editar capítulos.
 - Tutoriais, progresso e histórico de perguntas ficam só no aparelho.

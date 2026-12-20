@@ -57,6 +57,12 @@ class MainActivity : Activity() {
     private lateinit var homeScroll: ScrollView
     private var searchResultsWebView: WebView? = null
     private var onSearchResults = false
+    private var onCourses = false
+    private var coursesReturnToResult = false
+    private val expandedCourses = mutableSetOf<String>()
+    private lateinit var coursesContainer: LinearLayout
+    /** Tema da pesquisa em andamento: vira o curso do vídeo salvo. */
+    private var pendingTopic = ""
     private var openingSearchVideoId: String? = null
     // embed = player incorporado limpo; blocked = embed não permitiu tocar;
     // none = tutorial sem vídeo. Nunca página do YouTube.
@@ -179,7 +185,7 @@ class MainActivity : Activity() {
             top.addView(iconButton(IconKind.PERSON, "Salvos e configurações", boxed = false) { showProfileMenu() })
             top.addView(iconButton(IconKind.HISTORY, "Histórico", boxed = false) { showHistory() })
         } else {
-            top.addView(iconButton(IconKind.BOOKMARK, "Tutoriais salvos") { showSaved() })
+            top.addView(iconButton(IconKind.BOOKMARK, "Meus cursos") { showCourses(fromResult = true) })
             top.addView(iconButton(IconKind.HISTORY, "Histórico") { showHistory() })
             val menuBtn = iconButton(IconKind.MORE, "Mais opções", boxed = false) { }
             menuBtn.setOnClickListener { showMenu(menuBtn) }
@@ -190,14 +196,15 @@ class MainActivity : Activity() {
 
     private fun showProfileMenu() {
         AlertDialog.Builder(this).setTitle("TutorialAI")
-            .setItems(arrayOf("Tutoriais salvos", "Adicionar tutorial", "IA do chatbot")) { _, which ->
-                when (which) { 0 -> showSaved(); 1 -> showAddTutorial(); else -> showAiSettings() }
+            .setItems(arrayOf("Meus cursos", "Adicionar tutorial", "IA do chatbot")) { _, which ->
+                when (which) { 0 -> showCourses(fromResult = false); 1 -> showAddTutorial(); else -> showAiSettings() }
             }.setNegativeButton("Fechar", null).show()
     }
 
     /** Tela inicial igual à foto: resultado só aparece depois da pesquisa. */
     private fun showHome() {
         onHome = true
+        onCourses = false
         onSearchResults = false
         openingSearchVideoId = null
         playerLoadGeneration++
@@ -388,8 +395,10 @@ class MainActivity : Activity() {
      * interna e tocar num vídeo é interceptado para abrir o tutorial aqui.
      * Nenhuma navegação sai para o app/site externo.
      */
-    private fun showInternalSearch(query: String) {
+    private fun showInternalSearch(query: String, topic: String = query) {
+        pendingTopic = topic
         onHome = false
+        onCourses = false
         onSearchResults = true
         openingSearchVideoId = null
         playerLoadGeneration++
@@ -470,7 +479,8 @@ class MainActivity : Activity() {
         val t = Tutorial("t-${System.currentTimeMillis()}",
             "Tutorial do YouTube", videoId,
             listOf(TutorialChapter("Início", 0, listOf(
-                TutorialStep("Assista ao vídeo e edite os capítulos no menu de opções, em Editar capítulos")))))
+                TutorialStep("Assista ao vídeo e edite os capítulos no menu de opções, em Editar capítulos")))),
+            topic = pendingTopic)
         tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
         openTutorial(t)
         fetchVideoTitle(t)
@@ -494,7 +504,9 @@ class MainActivity : Activity() {
                             val updated = tutorials[idx].copy(title = title)
                             tutorials[idx] = updated
                             TutorialStore.saveTutorials(this, tutorials)
-                            if (current?.id == t.id) { current = updated; renderContent() }
+                            if (current?.id == t.id) current = updated
+                            if (onCourses) renderCourses()
+                            else if (current?.id == t.id && ::content.isInitialized) renderContent()
                         }
                     }
                 }
@@ -510,6 +522,7 @@ class MainActivity : Activity() {
     /** Tela de resultado (depois da pesquisa): player fixo + tópicos + chatbot. */
     private fun showResult() {
         onHome = false
+        onCourses = false
         onSearchResults = false
         openingSearchVideoId = null
         searchResultsWebView?.destroy()
@@ -670,11 +683,13 @@ class MainActivity : Activity() {
 
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
+            menu.add("Meus cursos")
             menu.add("Adicionar tutorial")
             menu.add("Editar capítulos")
             menu.add("IA do chatbot")
             setOnMenuItemClickListener { item ->
                 when (item.title.toString()) {
+                    "Meus cursos" -> showCourses(fromResult = true)
                     "Adicionar tutorial" -> showAddTutorial()
                     "Editar capítulos" -> showEditChapters()
                     else -> showAiSettings()
@@ -692,6 +707,24 @@ class MainActivity : Activity() {
         if (t == null) {
             content.addView(label("Nenhum tutorial ainda. Volte e pesquise um tema ou cole um link.", 13f, textMuted))
             return
+        }
+        // Lugar da aula na hierarquia do curso; tocar abre Meus cursos.
+        CourseLogic.placementLabel(tutorials, t)?.let { place ->
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                isClickable = true; isFocusable = true
+                background = rounded(card, 10, stroke)
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(10) }
+                addView(icon(IconKind.BOOKMARK, 15, accent))
+                addView(oneLine(label(place, 12.5f, textMain, true))
+                    .apply { setPadding(dp(7), 0, 0, 0) },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(icon(IconKind.CHEVRON_DOWN, 15, textMuted))
+                setOnClickListener { showCourses(fromResult = true) }
+            })
         }
         content.addView(oneLine(label(
             "Tópicos do Tutorial (Clique para pular no vídeo)", 14f, textMain, true)))
@@ -1033,14 +1066,154 @@ class MainActivity : Activity() {
             .setNegativeButton("Cancelar", null).show()
     }
 
-    private fun showSaved() {
-        val names = tutorials.map { it.title }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Tutoriais salvos")
-            .setItems(names) { _, which ->
-                openTutorial(tutorials[which])
+    /**
+     * Meus cursos: cada vídeo salvo é uma aula, na hierarquia de conteúdo
+     * (curso -> módulos -> aulas, básico -> avançado). Mesmo com um vídeo
+     * só, a estrutura inteira aparece; aula ainda sem vídeo pesquisa o tema.
+     */
+    private fun showCourses(fromResult: Boolean) {
+        onHome = false
+        onSearchResults = false
+        onCourses = true
+        coursesReturnToResult = fromResult && current != null
+        openingSearchVideoId = null
+        playerLoadGeneration++
+        playerMode = "none"
+        searchResultsWebView?.destroy()
+        searchResultsWebView = null
+        if (::webView.isInitialized) webView.loadUrl("about:blank")
+        val root = rootLayout()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(14), dp(4))
+        }
+        header.addView(iconButton(IconKind.BACK, "Voltar", boxed = false) { leaveCourses() }
+            .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = 0 })
+        header.addView(icon(IconKind.BOOKMARK, 20, accent))
+        header.addView(oneLine(label("Meus cursos", 17f, textMain, true))
+            .apply { setPadding(dp(7), 0, 0, 0) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(smallButton("Adicionar", 12.5f) { showAddTutorial() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+        })
+        root.addView(header)
+        root.addView(label("Cada vídeo salvo vira uma aula do curso, na ordem de aprendizado.",
+            12.5f, textMuted).apply { setPadding(dp(14), 0, dp(14), dp(8)) })
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        coursesContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), dp(14))
+        }
+        scroll.addView(coursesContainer)
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        root.requestApplyInsets()
+        // Abre expandido o curso da aula atual (ou o primeiro).
+        if (expandedCourses.isEmpty()) {
+            val courses = CourseLogic.buildCourses(tutorials)
+            val currentCourse = courses.firstOrNull { c ->
+                c.modules.any { m -> m.lessons.any { it.tutorial?.id == current?.id } }
+            } ?: courses.firstOrNull()
+            currentCourse?.let { expandedCourses += it.id }
+        }
+        renderCourses()
+    }
+
+    private fun leaveCourses() {
+        if (coursesReturnToResult && current != null) showResult() else showHome()
+    }
+
+    private fun renderCourses() {
+        if (!::coursesContainer.isInitialized) return
+        coursesContainer.removeAllViews()
+        for (course in CourseLogic.buildCourses(tutorials)) {
+            val open = course.id in expandedCourses
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(card, 14, if (open) accent else stroke)
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(10) }
             }
-            .setPositiveButton("Adicionar") { _, _ -> showAddTutorial() }
-            .setNegativeButton("Fechar", null).show()
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                isClickable = true; isFocusable = true
+                setOnClickListener {
+                    if (open) expandedCourses -= course.id else expandedCourses += course.id
+                    renderCourses()
+                }
+            }
+            head.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(oneLine(label("Curso ${course.title}", 15.5f, textMain, true)))
+                addView(label(
+                    "${course.savedCount} de ${course.plannedCount} aulas com vídeo salvo",
+                    12f, textMuted).apply { setPadding(0, dp(3), 0, 0) })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN, 18, textMuted))
+            box.addView(head)
+            if (open) {
+                course.modules.forEachIndexed { mi, mod ->
+                    box.addView(label("Módulo ${mi + 1} — ${mod.title}", 12.5f, accent, true)
+                        .apply { setPadding(0, dp(13), 0, dp(2)) })
+                    for (lesson in mod.lessons) box.addView(lessonRow(course, lesson))
+                }
+            }
+            coursesContainer.addView(box)
+        }
+    }
+
+    /** Linha da aula: salva abre o player; sem vídeo, pesquisa aquele tema no app. */
+    private fun lessonRow(course: CourseView, lesson: CourseLesson): LinearLayout {
+        val saved = lesson.tutorial
+        val isDone = saved != null && CourseLogic.lessonDone(saved, done)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            isClickable = true; isFocusable = true
+            background = rounded(if (saved != null) card2 else bg, 10, stroke)
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(6) }
+            setOnClickListener {
+                if (saved != null) openTutorial(saved)
+                else showInternalSearch(lesson.searchQuery, topic = course.title)
+            }
+        }
+        // Concluído da aula: tocar marca/desmarca todos os capítulos dela.
+        row.addView(FrameLayout(this).apply {
+            contentDescription = if (saved != null) "Marcar aula como concluída" else "Aula ainda sem vídeo"
+            isClickable = saved != null; isFocusable = saved != null
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            addView(IconView(this@MainActivity,
+                if (isDone) IconKind.CHECK_ON else IconKind.CHECK_OFF,
+                if (saved != null) textMuted else stroke).apply {
+                isClickable = false; isFocusable = false
+                layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            })
+            if (saved != null) setOnClickListener {
+                val keys = saved.chapters.indices.map { "${saved.id}:$it" }
+                if (isDone) done.removeAll(keys.toSet()) else done.addAll(keys)
+                TutorialStore.saveDone(this@MainActivity, done)
+                renderCourses()
+            }
+        })
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(oneLine(label("Aula %02d — %s".format(lesson.number, lesson.title),
+                13.5f, if (saved != null) textMain else textMuted, saved != null)))
+            addView(label(
+                when {
+                    saved == null -> "Ainda sem vídeo — pesquisar"
+                    isDone -> "Vídeo salvo · concluída"
+                    else -> "Vídeo salvo"
+                }, 11.5f, textMuted).apply { setPadding(0, dp(3), 0, 0) })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(icon(if (saved != null) IconKind.PLAY else IconKind.SEARCH, 18,
+            if (saved != null) accent else textMuted))
+        return row
     }
 
     private fun showHistory() {
@@ -1096,6 +1269,7 @@ class MainActivity : Activity() {
             if (results != null && results.canGoBack()) results.goBack() else showHome()
             return
         }
+        if (onCourses) { leaveCourses(); return }
         if (!onHome) { showHome(); return }
         super.onBackPressed()
     }

@@ -35,7 +35,10 @@ object TutorialStore {
                     }
                     chs += TutorialChapter(c.optString("title"), c.optInt("start"), steps)
                 }
-                out += Tutorial(o.optString("id"), o.optString("title"), o.optString("videoId"), chs)
+                // "topic" não existe nos salvos antigos: vira "" e o curso
+                // é achado pelo título, sem perder capítulos/concluído.
+                out += Tutorial(o.optString("id"), o.optString("title"), o.optString("videoId"), chs,
+                    o.optString("topic"))
             }
             if (out.isEmpty()) mutableListOf(TutorialLogic.sampleTutorial())
             else out.map {
@@ -52,6 +55,7 @@ object TutorialStore {
         val arr = JSONArray()
         for (t in list) {
             val o = JSONObject().put("id", t.id).put("title", t.title).put("videoId", t.videoId)
+                .put("topic", t.topic)
             val ca = JSONArray()
             for (c in t.chapters) {
                 val co = JSONObject().put("title", c.title).put("start", c.startSeconds)
