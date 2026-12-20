@@ -86,15 +86,31 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { onClick() }
         }
-    private fun iconButton(text: String, desc: String, boxed: Boolean = true, onClick: () -> Unit) =
-        Button(this).apply {
-            this.text = text; contentDescription = desc; isAllCaps = false; textSize = 15f
-            includeFontPadding = false
-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-            stateListAnimator = null; setPadding(0, 0, 0, 0)
-            setTextColor(textMain)
+    private fun icon(kind: IconKind, sizeDp: Int, tint: Int = Color.parseColor("#C7D2E4")) =
+        IconView(this, kind, tint).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+    private fun iconButton(kind: IconKind, desc: String, boxed: Boolean = true, onClick: () -> Unit) =
+        FrameLayout(this).apply {
+            contentDescription = desc; isClickable = true; isFocusable = true
             background = if (boxed) rounded(card, 10, stroke) else null
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(4) }
+            addView(IconView(this@MainActivity, kind).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER)
+            })
+            setOnClickListener { onClick() }
+        }
+    /** Chip compacto com ícone desenhado + texto (sem emoji). */
+    private fun iconChip(kind: IconKind, text: String, size: Float = 12.5f,
+                         filled: Boolean = false, onClick: () -> Unit) =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            isClickable = true; isFocusable = true
+            background = rounded(if (filled) accent else card, 17, if (filled) accent else stroke)
+            setPadding(dp(12), 0, dp(13), 0)
+            addView(icon(kind, 16, if (filled) Color.WHITE else textMain))
+            addView(oneLine(label(text, size, if (filled) Color.WHITE else textMain))
+                .apply { setPadding(dp(6), 0, 0, 0) })
             setOnClickListener { onClick() }
         }
 
@@ -117,28 +133,31 @@ class MainActivity : Activity() {
         return root
     }
 
-    /** Topo compacto: robô + título numa linha. Inicial: pessoa/histórico. Resultado: salvos/histórico/⋮. */
+    /** Topo compacto: robô + título numa linha. Inicial: pessoa/histórico. Resultado: salvos/histórico/menu. */
     private fun topBar(home: Boolean): LinearLayout {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
-        if (!home) top.addView(iconButton("←", "Voltar para a tela inicial", boxed = false) { showHome() }
+        if (!home) top.addView(iconButton(IconKind.BACK, "Voltar para a tela inicial", boxed = false) { showHome() }
             .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = 0 })
-        top.addView(label("🤖", 15f).apply {
-            gravity = Gravity.CENTER; background = rounded(card2, 9, stroke)
+        top.addView(FrameLayout(this).apply {
+            background = rounded(card2, 9, stroke)
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            addView(IconView(this@MainActivity, IconKind.ROBOT).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+            })
         })
         top.addView(oneLine(label("TutorialAI Chatbot", 17f, textMain, true)).apply {
             setPadding(dp(8), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (home) {
-            top.addView(iconButton("👤", "Salvos e configurações", boxed = false) { showProfileMenu() })
-            top.addView(iconButton("🕘", "Histórico", boxed = false) { showHistory() })
+            top.addView(iconButton(IconKind.PERSON, "Salvos e configurações", boxed = false) { showProfileMenu() })
+            top.addView(iconButton(IconKind.HISTORY, "Histórico", boxed = false) { showHistory() })
         } else {
-            top.addView(iconButton("🔖", "Tutoriais salvos") { showSaved() })
-            top.addView(iconButton("🕘", "Histórico") { showHistory() })
-            val menuBtn = iconButton("⋮", "Mais opções", boxed = false) { }
+            top.addView(iconButton(IconKind.BOOKMARK, "Tutoriais salvos") { showSaved() })
+            top.addView(iconButton(IconKind.HISTORY, "Histórico") { showHistory() })
+            val menuBtn = iconButton(IconKind.MORE, "Mais opções", boxed = false) { }
             menuBtn.setOnClickListener { showMenu(menuBtn) }
             top.addView(menuBtn)
         }
@@ -147,7 +166,7 @@ class MainActivity : Activity() {
 
     private fun showProfileMenu() {
         AlertDialog.Builder(this).setTitle("TutorialAI")
-            .setItems(arrayOf("🔖 Tutoriais salvos", "＋ Adicionar tutorial", "⚙️ IA do chatbot")) { _, which ->
+            .setItems(arrayOf("Tutoriais salvos", "Adicionar tutorial", "IA do chatbot")) { _, which ->
                 when (which) { 0 -> showSaved(); 1 -> showAddTutorial(); else -> showAiSettings() }
             }.setNegativeButton("Fechar", null).show()
     }
@@ -163,44 +182,35 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), dp(10), dp(24), dp(10))
         }
-        // Robô azul grande desenhado com emoji + brilhos, sem imagem externa.
-        val robotBox = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(150), dp(150))
-        }
-        robotBox.addView(label("🤖", 84f).apply {
-            gravity = Gravity.CENTER
-            background = rounded(Color.parseColor("#14335E"), 75, Color.parseColor("#2563EB"))
-        }, FrameLayout.LayoutParams(dp(132), dp(132), Gravity.CENTER))
-        robotBox.addView(label("✨", 20f), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
-        robotBox.addView(label("✦", 14f, accent), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
-        center.addView(robotBox)
+        // Robô azul redondo desenhado em Canvas, com brilho e sparkles.
+        center.addView(IconView(this, IconKind.ROBOT_BIG).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(138), dp(138))
+                .apply { topMargin = dp(14) }
+        })
         center.addView(label("O que você quer\naprender hoje?", 27f, textMain, true).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0); setLineSpacing(0f, 1.12f)
+            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0); setLineSpacing(0f, 1.12f)
         })
         center.addView(label("Aprenda com passo a passo interativo e\nvídeos do YouTube", 14f, textMuted).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f)
         })
-        val chips = listOf("💡 Como criar API", "🐍 Python", "🎨 Figma", "⚡ React")
+        val chips = listOf(
+            IconKind.BULB to "Como criar API", IconKind.PYTHON to "Python",
+            IconKind.PALETTE to "Figma", IconKind.BOLT to "React")
         var chipRow: LinearLayout? = null
-        chips.forEachIndexed { i, chip ->
+        chips.forEachIndexed { i, (kind, chip) ->
             if (i % 2 == 0) {
                 chipRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { topMargin = dp(if (i == 0) 22 else 10) }
+                        .apply { topMargin = dp(if (i == 0) 20 else 8) }
                 }
                 center.addView(chipRow)
             }
-            chipRow!!.addView(smallButton(chip, 13.5f) {
-                search(chip.substringAfter(' '))
-            }.apply {
-                setTextColor(textMain); setPadding(dp(16), 0, dp(16), 0)
+            chipRow!!.addView(iconChip(kind, chip, 12.5f) { search(chip) }.apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(38))
-                    .apply { marginStart = dp(5); marginEnd = dp(5) }
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+                    .apply { marginStart = dp(4); marginEnd = dp(4) }
             })
         }
         // Caminho honesto quando a pesquisa não casa com tutorial salvo.
@@ -223,13 +233,13 @@ class MainActivity : Activity() {
         }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(card, 26, accent); setPadding(dp(14), 0, dp(4), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+            background = rounded(card, 24, accent); setPadding(dp(13), 0, dp(3), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
         }
-        row.addView(label("🔍", 15f))
+        row.addView(icon(IconKind.SEARCH, 18, textMuted))
         searchField = EditText(this).apply {
             hint = "Pesquisar ou colar link do YouTube..."
-            setHintTextColor(textMuted); setTextColor(textMain); textSize = 14f
+            setHintTextColor(textMuted); setTextColor(textMain); textSize = 13f
             includeFontPadding = false; background = null
             setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(8), 0, dp(4), 0)
@@ -240,7 +250,7 @@ class MainActivity : Activity() {
             }
         }
         row.addView(searchField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        row.addView(iconButton("🎙️", "Pesquisar por voz", boxed = false) {
+        row.addView(iconButton(IconKind.MIC, "Pesquisar por voz", boxed = false) {
             voiceForSearch = true; startVoice()
         })
         row.addView(sendButton("Pesquisar") { search(searchField.text.toString()) })
@@ -250,13 +260,13 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
     }
 
-    private fun sendButton(desc: String, onClick: () -> Unit) = Button(this).apply {
-        text = "➤"; contentDescription = desc; isAllCaps = false; textSize = 15f
-        includeFontPadding = false
-        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-        stateListAnimator = null; setPadding(0, 0, 0, 0)
-        setTextColor(Color.WHITE); background = rounded(accent, 21)
-        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginStart = dp(2) }
+    private fun sendButton(desc: String, onClick: () -> Unit) = FrameLayout(this).apply {
+        contentDescription = desc; isClickable = true; isFocusable = true
+        background = rounded(accent, 19)
+        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(2) }
+        addView(IconView(this@MainActivity, IconKind.SEND, Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+        })
         setOnClickListener { onClick() }
     }
 
@@ -271,7 +281,7 @@ class MainActivity : Activity() {
             val t = Tutorial("t-${System.currentTimeMillis()}",
                 "Tutorial do YouTube", videoId,
                 listOf(TutorialChapter("Início", 0, listOf(
-                    TutorialStep("Assista ao vídeo e edite os capítulos em ⋮ → Editar capítulos")))))
+                    TutorialStep("Assista ao vídeo e edite os capítulos no menu de opções, em Editar capítulos")))))
             tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
             openTutorial(t)
             fetchVideoTitle(t)
@@ -291,7 +301,7 @@ class MainActivity : Activity() {
         homeStatus.addView(label(
             "Não vou inventar um vídeo. Escolha o caminho: buscar no YouTube e colar o link aqui, " +
             if (hasKey) "ou gerar os tópicos com a IA ativa (${if (provider == "nvidia") "NVIDIA" else "Gemini"})."
-            else "ou colar sua chave Gemini/NVIDIA em 👤 → IA do chatbot para gerar os tópicos.",
+            else "ou colar sua chave Gemini/NVIDIA no ícone de pessoa, em IA do chatbot, para gerar os tópicos.",
             12.5f, textMuted).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.2f) })
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -299,19 +309,19 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(10) }
         }
-        btnRow.addView(smallButton("▶ Buscar no YouTube", 12.5f) {
+        btnRow.addView(iconChip(IconKind.PLAY, "Buscar no YouTube", 12.5f) {
             val url = "https://www.youtube.com/results?search_query=" +
                 Uri.encode("$query tutorial passo a passo")
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             toast("Escolha o vídeo, copie o link e cole aqui na barra de pesquisa.")
         }.apply {
-            setTextColor(textMain)
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
         })
-        if (hasKey) btnRow.addView(smallButton("🤖 Gerar tópicos com IA", 12.5f) {
+        if (hasKey) btnRow.addView(iconChip(IconKind.ROBOT, "Gerar tópicos com IA", 12.5f, filled = true) {
             generateWithAi(query)
         }.apply {
-            setTextColor(Color.WHITE); background = rounded(accent, 16)
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) }
         })
         homeStatus.addView(btnRow)
@@ -330,7 +340,7 @@ class MainActivity : Activity() {
                         query.replaceFirstChar { it.uppercase() }, "", chapters)
                     tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
                     openTutorial(t)
-                    toast("Tópicos gerados. Cole um link do YouTube em ⋮ → Editar para ligar o vídeo.")
+                    toast("Tópicos gerados. Cole um link do YouTube no menu de opções, em Editar, para ligar o vídeo.")
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -420,11 +430,13 @@ class MainActivity : Activity() {
         }
         playerBox.addView(playerTitle, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
-        playerBox.addView(label("↗", 15f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; contentDescription = "Abrir no YouTube"
-            setShadowLayer(4f, 0f, 1f, Color.BLACK)
+        playerBox.addView(FrameLayout(this).apply {
+            contentDescription = "Abrir no YouTube"; isClickable = true; isFocusable = true
+            addView(IconView(this@MainActivity, IconKind.EXTERNAL, Color.WHITE).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+            })
             setOnClickListener { openInYouTube() }
-        }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END))
+        }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END))
         // Capa + abrir no YouTube quando o embed é bloqueado (erro 152/150/101).
         playerFallback = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -453,10 +465,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
         askHead.addView(oneLine(label("Perguntar ao Chatbot", 14.5f, textMain, true)))
-        askHead.addView(oneLine(label("💡 Dica: pergunte 'Como resolver erro 404?'", 10.5f, textMuted)).apply {
+        askHead.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = rounded(card, 12, stroke); setPadding(dp(8), dp(4), dp(8), dp(4))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginStart = dp(8) }
+            addView(icon(IconKind.BULB, 13))
+            addView(oneLine(label("Dica: pergunte 'Como resolver erro 404?'", 10.5f, textMuted))
+                .apply { setPadding(dp(4), 0, 0, 0) })
         })
         askArea.addView(askHead)
         chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -468,11 +484,11 @@ class MainActivity : Activity() {
         askArea.addView(chatScroll)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(card, 24, stroke); setPadding(dp(12), 0, dp(4), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+            background = rounded(card, 23, stroke); setPadding(dp(11), 0, dp(3), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
                 .apply { topMargin = dp(8) }
         }
-        row.addView(label("🤖", 15f))
+        row.addView(icon(IconKind.ROBOT, 22))
         questionField = EditText(this).apply {
             hint = "Tire dúvidas sobre o vídeo ou pesquise tópicos..."
             setHintTextColor(textMuted); setTextColor(textMain); textSize = 13.5f
@@ -484,16 +500,8 @@ class MainActivity : Activity() {
             }
         }
         row.addView(questionField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        row.addView(iconButton("🎙️", "Falar pergunta", boxed = false) { voiceForSearch = false; startVoice() })
-        row.addView(Button(this).apply {
-            text = "➤"; contentDescription = "Enviar pergunta"; isAllCaps = false; textSize = 15f
-            includeFontPadding = false
-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-            stateListAnimator = null; setPadding(0, 0, 0, 0)
-            setTextColor(Color.WHITE); background = rounded(accent, 20)
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(2) }
-            setOnClickListener { askChatbot() }
-        })
+        row.addView(iconButton(IconKind.MIC, "Falar pergunta", boxed = false) { voiceForSearch = false; startVoice() })
+        row.addView(sendButton("Enviar pergunta") { askChatbot() })
         askArea.addView(row)
         root.addView(askArea)
         setContentView(root)
@@ -511,15 +519,15 @@ class MainActivity : Activity() {
 
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
-            menu.add("＋ Adicionar tutorial")
-            menu.add("✏️ Editar capítulos")
-            menu.add("↗ Abrir no YouTube")
-            menu.add("⚙️ IA do chatbot")
+            menu.add("Adicionar tutorial")
+            menu.add("Editar capítulos")
+            menu.add("Abrir no YouTube")
+            menu.add("IA do chatbot")
             setOnMenuItemClickListener { item ->
                 when (item.title.toString()) {
-                    "＋ Adicionar tutorial" -> showAddTutorial()
-                    "✏️ Editar capítulos" -> showEditChapters()
-                    "↗ Abrir no YouTube" -> openInYouTube()
+                    "Adicionar tutorial" -> showAddTutorial()
+                    "Editar capítulos" -> showEditChapters()
+                    "Abrir no YouTube" -> openInYouTube()
                     else -> showAiSettings()
                 }
                 true
@@ -583,8 +591,8 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             head.addView(label("(${TutorialLogic.formatTime(c.startSeconds)})", 12f, textMuted)
                 .apply { setPadding(dp(8), 0, 0, 0) })
-            head.addView(label(if (open) "∧" else "∨", 13f, textMuted)
-                .apply { setPadding(dp(6), 0, 0, 0) })
+            head.addView(icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN, 17, textMuted)
+                .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4) })
             head.setOnClickListener {
                 seekTo(c.startSeconds)
                 if (open) expanded -= i else expanded += i
@@ -620,8 +628,8 @@ class MainActivity : Activity() {
                         renderContent()
                     }
                 }
-                checkRow.addView(label(if (key in done) "☑" else "☐", 16f,
-                    if (key in done) accent else textMuted))
+                checkRow.addView(icon(
+                    if (key in done) IconKind.CHECK_ON else IconKind.CHECK_OFF, 20, textMuted))
                 checkRow.addView(label("Concluído", 13f, textMain).apply { setPadding(dp(6), 0, 0, 0) })
                 box.addView(checkRow)
             }
@@ -633,7 +641,7 @@ class MainActivity : Activity() {
         if (!::playerFallback.isInitialized) return
         val t = current ?: return
         playerFallback.removeAllViews()
-        playerFallback.addView(label("▶", 34f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+        playerFallback.addView(icon(IconKind.PLAY, 46, Color.WHITE))
         playerFallback.addView(label(
             "Este vídeo não toca incorporado (erro $code).\nToque para assistir no YouTube.",
             13.5f, textMain).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
@@ -660,7 +668,7 @@ class MainActivity : Activity() {
         if (t == null || t.videoId.isEmpty()) {
             webView.loadDataWithBaseURL(null,
                 "<body style='background:#000;color:#9AA8BE;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100%;margin:0'>" +
-                "<div style='text-align:center;font-size:14px'>▶<br>Sem vídeo ligado ainda.<br>Pesquise no YouTube ou cole um link em ⋮ → Editar capítulos.</div></body>",
+                "<div style='text-align:center;font-size:14px'>Sem vídeo ligado ainda.<br>Pesquise no YouTube ou cole um link no menu de opções, em Editar capítulos.</div></body>",
                 "text/html", "utf-8", null)
             return
         }
@@ -734,7 +742,7 @@ class MainActivity : Activity() {
             val local = TutorialLogic.localAnswer(t, q)
             addChat("Chatbot", local ?: "Não achei isso no conteúdo deste tutorial. " +
                 "Sem chave de IA, respondo só pelo que está nos capítulos e passos. " +
-                "Cole sua chave Gemini ou NVIDIA em ⋮ → IA do chatbot para respostas mais livres.")
+                "Cole sua chave Gemini ou NVIDIA no menu de opções, em IA do chatbot, para respostas mais livres.")
             return
         }
         addChat("Chatbot", "Pensando…")
@@ -840,7 +848,7 @@ class MainActivity : Activity() {
             .setItems(names) { _, which ->
                 openTutorial(tutorials[which])
             }
-            .setPositiveButton("＋ Adicionar") { _, _ -> showAddTutorial() }
+            .setPositiveButton("Adicionar") { _, _ -> showAddTutorial() }
             .setNegativeButton("Fechar", null).show()
     }
 
@@ -858,8 +866,11 @@ class MainActivity : Activity() {
         val keyF = field("Cole a chave da IA ativa")
         lateinit var geminiBtn: Button; lateinit var nvidiaBtn: Button
         fun refresh() {
-            geminiBtn.text = (if (provider == "gemini") "● " else "○ ") + "Gemini"
-            nvidiaBtn.text = (if (provider == "nvidia") "● " else "○ ") + "NVIDIA"
+            geminiBtn.text = "Gemini"; nvidiaBtn.text = "NVIDIA"
+            geminiBtn.background = rounded(if (provider == "gemini") accent else card, 16, stroke)
+            nvidiaBtn.background = rounded(if (provider == "nvidia") accent else card, 16, stroke)
+            geminiBtn.setTextColor(if (provider == "gemini") Color.WHITE else textMuted)
+            nvidiaBtn.setTextColor(if (provider == "nvidia") Color.WHITE else textMuted)
             val has = !AiKeyStore.loadKey(this, provider).isNullOrEmpty()
             keyF.hint = if (has) "Chave salva (cole outra para trocar)" else "Cole a chave da IA ativa"
         }
@@ -872,9 +883,9 @@ class MainActivity : Activity() {
             }
         toggleRow.addView(geminiBtn); toggleRow.addView(nvidiaBtn)
         refresh()
-        AlertDialog.Builder(this).setTitle("⚙️ IA do chatbot")
+        AlertDialog.Builder(this).setTitle("IA do chatbot")
             .setView(dialogBox(info, toggleRow, keyF,
-                label("Gemini: aistudio.google.com/apikey\nNVIDIA: build.nvidia.com → Generate API Key", 12f, textMuted)))
+                label("Gemini: aistudio.google.com/apikey\nNVIDIA: build.nvidia.com, Generate API Key", 12f, textMuted)))
             .setPositiveButton("Salvar") { _, _ ->
                 AiKeyStore.setProvider(this, provider)
                 val k = keyF.text.toString().trim()
@@ -896,5 +907,253 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
+    }
+}
+
+/** Ícones desenhados em Canvas (sem emoji, sem imagem externa). Grade 24x24. */
+enum class IconKind {
+    ROBOT, ROBOT_BIG, PERSON, HISTORY, BOOKMARK, MORE, BACK, SEARCH, MIC, SEND,
+    BULB, PYTHON, PALETTE, BOLT, PLAY, EXTERNAL, CHEVRON_UP, CHEVRON_DOWN,
+    CHECK_ON, CHECK_OFF
+}
+
+class IconView(context: Context, private val kind: IconKind,
+               private val tint: Int = Color.parseColor("#C7D2E4")) : View(context) {
+    private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
+    private val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val s = minOf(width, height) / 24f
+        canvas.save()
+        canvas.translate((width - 24f * s) / 2f, (height - 24f * s) / 2f)
+        canvas.scale(s, s)
+        stroke.strokeWidth = 1.7f
+        when (kind) {
+            IconKind.ROBOT -> drawRobot(canvas, big = false)
+            IconKind.ROBOT_BIG -> drawRobot(canvas, big = true)
+            IconKind.PERSON -> {
+                stroke.color = tint
+                canvas.drawCircle(12f, 8f, 3.6f, stroke)
+                val p = android.graphics.Path().apply {
+                    moveTo(4.5f, 20f); cubicTo(5.5f, 15.5f, 8.5f, 13.8f, 12f, 13.8f)
+                    cubicTo(15.5f, 13.8f, 18.5f, 15.5f, 19.5f, 20f)
+                }
+                canvas.drawPath(p, stroke)
+            }
+            IconKind.HISTORY -> {
+                stroke.color = tint
+                val arc = android.graphics.Path().apply {
+                    arcTo(android.graphics.RectF(4f, 4f, 20f, 20f), -60f, 300f)
+                }
+                canvas.drawPath(arc, stroke)
+                val head = android.graphics.Path().apply {
+                    moveTo(4.2f, 4.6f); lineTo(4.4f, 8.6f); lineTo(8.4f, 8.2f)
+                }
+                canvas.drawPath(head, stroke)
+                val hands = android.graphics.Path().apply {
+                    moveTo(12f, 7.5f); lineTo(12f, 12f); lineTo(15.2f, 14f)
+                }
+                canvas.drawPath(hands, stroke)
+            }
+            IconKind.BOOKMARK -> {
+                stroke.color = tint
+                val p = android.graphics.Path().apply {
+                    moveTo(6.5f, 3.5f); lineTo(17.5f, 3.5f); lineTo(17.5f, 20.5f)
+                    lineTo(12f, 16.2f); lineTo(6.5f, 20.5f); close()
+                }
+                canvas.drawPath(p, stroke)
+            }
+            IconKind.MORE -> {
+                fill.color = tint
+                listOf(5f, 12f, 19f).forEach { canvas.drawCircle(12f, it, 1.7f, fill) }
+            }
+            IconKind.BACK -> {
+                stroke.color = tint
+                val p = android.graphics.Path().apply {
+                    moveTo(15f, 4.5f); lineTo(7.5f, 12f); lineTo(15f, 19.5f)
+                }
+                canvas.drawPath(p, stroke)
+            }
+            IconKind.SEARCH -> {
+                stroke.color = tint
+                canvas.drawCircle(10.5f, 10.5f, 6f, stroke)
+                canvas.drawLine(15.2f, 15.2f, 20.5f, 20.5f, stroke)
+            }
+            IconKind.MIC -> {
+                stroke.color = tint
+                canvas.drawRoundRect(android.graphics.RectF(9f, 2.8f, 15f, 13.5f), 3f, 3f, stroke)
+                val arc = android.graphics.Path().apply {
+                    arcTo(android.graphics.RectF(5.5f, 6f, 18.5f, 19f), 0f, 180f)
+                }
+                canvas.drawPath(arc, stroke)
+                canvas.drawLine(12f, 19f, 12f, 21.6f, stroke)
+                canvas.drawLine(8.6f, 21.6f, 15.4f, 21.6f, stroke)
+            }
+            IconKind.SEND -> {
+                fill.color = tint
+                val p = android.graphics.Path().apply {
+                    moveTo(3.5f, 11.2f); lineTo(20.5f, 3.8f); lineTo(14.8f, 20.5f)
+                    lineTo(11.4f, 14.6f); close()
+                }
+                canvas.drawPath(p, fill)
+                stroke.color = Color.parseColor("#3B82F6"); stroke.strokeWidth = 1.2f
+                canvas.drawLine(11.4f, 14.6f, 20.5f, 3.8f, stroke)
+            }
+            IconKind.BULB -> {
+                stroke.color = Color.parseColor("#FACC15")
+                canvas.drawCircle(12f, 10f, 5.6f, stroke)
+                canvas.drawLine(9.8f, 17.6f, 14.2f, 17.6f, stroke)
+                canvas.drawLine(10.4f, 20.4f, 13.6f, 20.4f, stroke)
+                fill.color = Color.parseColor("#FDE68A")
+                canvas.drawCircle(12f, 10f, 2f, fill)
+            }
+            IconKind.PYTHON -> {
+                // Duas cobrinhas entrelaçadas (azul/amarela), forma simplificada.
+                fill.color = Color.parseColor("#38BDF8")
+                canvas.drawRoundRect(android.graphics.RectF(5f, 3.5f, 15.5f, 13f), 3.4f, 3.4f, fill)
+                fill.color = Color.parseColor("#FACC15")
+                canvas.drawRoundRect(android.graphics.RectF(8.5f, 11f, 19f, 20.5f), 3.4f, 3.4f, fill)
+                fill.color = Color.parseColor("#0D1526")
+                canvas.drawCircle(9.4f, 7f, 1.15f, fill)
+                canvas.drawCircle(14.6f, 17f, 1.15f, fill)
+            }
+            IconKind.PALETTE -> {
+                stroke.color = Color.parseColor("#F59E0B")
+                canvas.drawCircle(12f, 12f, 8.4f, stroke)
+                fill.color = Color.parseColor("#EF4444"); canvas.drawCircle(8.4f, 9.4f, 1.6f, fill)
+                fill.color = Color.parseColor("#38BDF8"); canvas.drawCircle(13.2f, 7.4f, 1.6f, fill)
+                fill.color = Color.parseColor("#A78BFA"); canvas.drawCircle(16.4f, 11.6f, 1.6f, fill)
+                fill.color = Color.parseColor("#34D399"); canvas.drawCircle(8f, 14.8f, 1.6f, fill)
+            }
+            IconKind.BOLT -> {
+                fill.color = Color.parseColor("#FACC15")
+                val p = android.graphics.Path().apply {
+                    moveTo(13.4f, 2.6f); lineTo(5.4f, 13.4f); lineTo(10.8f, 13.4f)
+                    lineTo(9.4f, 21.4f); lineTo(18.4f, 10.2f); lineTo(12.8f, 10.2f); close()
+                }
+                canvas.drawPath(p, fill)
+            }
+            IconKind.PLAY -> {
+                stroke.color = tint
+                canvas.drawCircle(12f, 12f, 9f, stroke)
+                fill.color = tint
+                val p = android.graphics.Path().apply {
+                    moveTo(9.6f, 7.8f); lineTo(16.8f, 12f); lineTo(9.6f, 16.2f); close()
+                }
+                canvas.drawPath(p, fill)
+            }
+            IconKind.EXTERNAL -> {
+                stroke.color = tint
+                val p = android.graphics.Path().apply {
+                    moveTo(9f, 4.5f); lineTo(19.5f, 4.5f); lineTo(19.5f, 15f)
+                    moveTo(19.2f, 4.8f); lineTo(10f, 14f)
+                    moveTo(18f, 13.5f); lineTo(18f, 19.5f); lineTo(4.5f, 19.5f); lineTo(4.5f, 6f); lineTo(10.5f, 6f)
+                }
+                canvas.drawPath(p, stroke)
+            }
+            IconKind.CHEVRON_UP, IconKind.CHEVRON_DOWN -> {
+                stroke.color = tint
+                val up = kind == IconKind.CHEVRON_UP
+                val p = android.graphics.Path().apply {
+                    if (up) { moveTo(5f, 15f); lineTo(12f, 8f); lineTo(19f, 15f) }
+                    else { moveTo(5f, 9f); lineTo(12f, 16f); lineTo(19f, 9f) }
+                }
+                canvas.drawPath(p, stroke)
+            }
+            IconKind.CHECK_ON, IconKind.CHECK_OFF -> {
+                val on = kind == IconKind.CHECK_ON
+                if (on) {
+                    fill.color = Color.parseColor("#3B82F6")
+                    canvas.drawRoundRect(android.graphics.RectF(3.5f, 3.5f, 20.5f, 20.5f), 4f, 4f, fill)
+                    stroke.color = Color.WHITE; stroke.strokeWidth = 2.2f
+                    val p = android.graphics.Path().apply {
+                        moveTo(7.4f, 12.6f); lineTo(10.6f, 15.8f); lineTo(16.8f, 8.4f)
+                    }
+                    canvas.drawPath(p, stroke)
+                } else {
+                    stroke.color = tint
+                    canvas.drawRoundRect(android.graphics.RectF(3.5f, 3.5f, 20.5f, 20.5f), 4f, 4f, stroke)
+                }
+            }
+        }
+        canvas.restore()
+    }
+
+    /** Robô azul redondo: cabeça clara, olhos brancos, antena; no grande, corpo + brilho + sparkles. */
+    private fun drawRobot(canvas: android.graphics.Canvas, big: Boolean) {
+        val light = Color.parseColor("#7DD3FC")
+        val mid = Color.parseColor("#38BDF8")
+        val deep = Color.parseColor("#2563EB")
+        if (big) {
+            // Brilho atrás
+            fill.color = Color.argb(46, 56, 189, 248)
+            canvas.drawCircle(12f, 11.5f, 10.6f, fill)
+            fill.color = Color.argb(30, 56, 189, 248)
+            canvas.drawCircle(12f, 11.5f, 8.6f, fill)
+            // Sparkles
+            sparkle(canvas, 20.6f, 4.6f, 1.7f)
+            sparkle(canvas, 3.2f, 8.6f, 1.15f)
+            sparkle(canvas, 19.8f, 14.8f, 1f)
+            // Corpo redondinho
+            fill.color = mid
+            canvas.drawRoundRect(android.graphics.RectF(7.6f, 16.2f, 16.4f, 22.6f), 3.4f, 3.4f, fill)
+            fill.color = light
+            canvas.drawRoundRect(android.graphics.RectF(9.6f, 17.4f, 14.4f, 21.6f), 2.4f, 2.4f, fill)
+            // Bracinhos
+            stroke.color = mid; stroke.strokeWidth = 1.9f
+            canvas.drawLine(7.8f, 18.2f, 5.6f, 20.4f, stroke)
+            canvas.drawLine(16.2f, 18.2f, 18.4f, 20.4f, stroke)
+        }
+        // Antena
+        stroke.color = light; stroke.strokeWidth = if (big) 1.1f else 1.5f
+        val top = if (big) 6.4f else 5.6f
+        canvas.drawLine(12f, top, 12f, top - 2.4f, stroke)
+        fill.color = light
+        canvas.drawCircle(12f, top - 3.1f, if (big) 1.05f else 1.35f, fill)
+        // Orelhas/fones
+        fill.color = deep
+        val headTop = if (big) 6.4f else 5.6f
+        val headBottom = if (big) 16.6f else 19.6f
+        canvas.drawRoundRect(android.graphics.RectF(3.6f, headTop + 2.6f, 5.8f, headBottom - 2.4f), 1.1f, 1.1f, fill)
+        canvas.drawRoundRect(android.graphics.RectF(18.2f, headTop + 2.6f, 20.4f, headBottom - 2.4f), 1.1f, 1.1f, fill)
+        // Cabeça arredondada azul clara com degradê simples (duas camadas)
+        fill.color = mid
+        canvas.drawRoundRect(android.graphics.RectF(5.2f, headTop, 18.8f, headBottom), 4.6f, 4.6f, fill)
+        fill.color = light
+        canvas.drawRoundRect(android.graphics.RectF(5.2f, headTop, 18.8f, headTop + (headBottom - headTop) * 0.55f), 4.6f, 4.6f, fill)
+        // Visor escuro
+        fill.color = Color.parseColor("#0B2A4A")
+        canvas.drawRoundRect(android.graphics.RectF(7.2f, headTop + 2.2f, 16.8f, headBottom - 2f), 3.4f, 3.4f, fill)
+        // Olhos brancos brilhantes
+        fill.color = Color.WHITE
+        val eyeY = headTop + (headBottom - headTop) * 0.46f
+        canvas.drawCircle(10f, eyeY, if (big) 1.05f else 1.3f, fill)
+        canvas.drawCircle(14f, eyeY, if (big) 1.05f else 1.3f, fill)
+        // Sorriso
+        stroke.color = Color.WHITE; stroke.strokeWidth = if (big) 0.95f else 1.25f
+        val smile = android.graphics.Path().apply {
+            arcTo(android.graphics.RectF(10.4f, eyeY + 0.6f, 13.6f, eyeY + 3.4f), 15f, 150f)
+        }
+        canvas.drawPath(smile, stroke)
+    }
+
+    private fun sparkle(canvas: android.graphics.Canvas, cx: Float, cy: Float, r: Float) {
+        fill.color = Color.parseColor("#BAE6FD")
+        val p = android.graphics.Path().apply {
+            moveTo(cx, cy - r)
+            quadTo(cx, cy, cx + r, cy)
+            quadTo(cx, cy, cx, cy + r)
+            quadTo(cx, cy, cx - r, cy)
+            quadTo(cx, cy, cx, cy - r)
+            close()
+        }
+        canvas.drawPath(p, fill)
     }
 }
