@@ -15,7 +15,11 @@ data class Tutorial(
     val videoId: String,
     val chapters: List<TutorialChapter>,
     /** Tema pesquisado quando o vídeo foi salvo (ajuda a achar o curso). */
-    val topic: String = ""
+    val topic: String = "",
+    /** Lugar reconhecido pela IA na hierarquia (vazio = regras por palavra-chave). */
+    val courseId: String = "",
+    val moduleTitle: String = "",
+    val lessonTitle: String = ""
 )
 
 /** Decisão da pesquisa da tela inicial, testável sem Android. */
@@ -434,8 +438,20 @@ object CourseLogic {
                 kw.length else 0
         }
 
-    /** Curso de um tutorial: tema conhecido pelo título/tema, senão genérico. */
-    fun planFor(t: Tutorial): CoursePlan {
+    /**
+     * Curso de um tutorial: estrutura gerada pela IA e guardada no aparelho
+     * tem prioridade (reusada nos próximos vídeos do curso); depois tema
+     * conhecido pelo título/tema; senão a estrutura genérica.
+     */
+    fun planFor(t: Tutorial, aiPlans: List<CoursePlan> = emptyList()): CoursePlan {
+        aiPlans.firstOrNull { it.id == t.courseId && t.courseId.isNotEmpty() }?.let { return it }
+        // Vídeo novo do mesmo curso: casa pelo nome do curso no tema/título.
+        var aiBest: CoursePlan? = null; var aiBestScore = 0
+        for (plan in aiPlans) {
+            val score = keywordScore(textOf(t), plan.matchKeywords)
+            if (score > aiBestScore) { aiBestScore = score; aiBest = plan }
+        }
+        if (aiBest != null && aiBestScore > 0) return aiBest
         val text = textOf(t) + " " + TutorialLogic.normalize(t.chapters.joinToString(" ") { it.title })
         var best: CoursePlan? = null; var bestScore = 0
         for (plan in knownCourses) {
@@ -484,6 +500,18 @@ object CourseLogic {
      * como aula extra daquele módulo — nunca some da estrutura.
      */
     private fun placement(plan: CoursePlan, t: Tutorial): Pair<Int, Int> {
+        // Lugar reconhecido pela IA: vale exatamente onde ela colocou a aula.
+        if (t.courseId == plan.id && t.moduleTitle.isNotBlank()) {
+            val mi = plan.modules.indexOfFirst {
+                TutorialLogic.normalize(it.title) == TutorialLogic.normalize(t.moduleTitle)
+            }
+            if (mi >= 0) {
+                val li = plan.modules[mi].lessons.indexOfFirst {
+                    TutorialLogic.normalize(it.title) == TutorialLogic.normalize(t.lessonTitle)
+                }
+                return mi to if (li >= 0) li else plan.modules[mi].lessons.size
+            }
+        }
         val titleText = textOf(t)
         val chapterText = TutorialLogic.normalize(t.chapters.joinToString(" ") { it.title })
         var bestModule = -1; var bestLesson = -1; var bestScore = 0
@@ -511,10 +539,11 @@ object CourseLogic {
      * a hierarquia inteira; vídeo novo do mesmo tema entra no módulo
      * certo, sem duplicar curso. Ordem é a do conteúdo, não a de salvar.
      */
-    fun buildCourses(tutorials: List<Tutorial>): List<CourseView> {
+    fun buildCourses(tutorials: List<Tutorial>,
+                     aiPlans: List<CoursePlan> = emptyList()): List<CourseView> {
         val byPlan = linkedMapOf<String, Pair<CoursePlan, MutableList<Tutorial>>>()
         for (t in tutorials) {
-            val plan = planFor(t)
+            val plan = planFor(t, aiPlans)
             byPlan.getOrPut(plan.id) { plan to mutableListOf() }.second += t
         }
         return byPlan.values.map { (plan, saved) ->
@@ -547,8 +576,9 @@ object CourseLogic {
     }
 
     /** Onde uma aula salva está: "Curso FL Studio · Ritmo e batida · Aula 03". */
-    fun placementLabel(tutorials: List<Tutorial>, tutorial: Tutorial): String? {
-        for (course in buildCourses(tutorials)) {
+    fun placementLabel(tutorials: List<Tutorial>, tutorial: Tutorial,
+                       aiPlans: List<CoursePlan> = emptyList()): String? {
+        for (course in buildCourses(tutorials, aiPlans)) {
             for (mod in course.modules) {
                 for (lesson in mod.lessons) {
                     if (lesson.tutorial?.id == tutorial.id)
@@ -559,7 +589,190 @@ object CourseLogic {
         return null
     }
 
+    /**
+     * Junta a estrutura que a IA gerou agora com a já guardada do curso:
+     * módulos/aulas que já existiam ficam (na ordem deles), os novos entram
+     * no fim do módulo certo. Assim o próximo vídeo reusa a mesma hierarquia
+     * em vez de a IA redesenhar o curso a cada salvamento.
+     */
+    fun mergeAiPlan(existing: CoursePlan?, incoming: CoursePlan): CoursePlan {
+        if (existing == null) return incoming
+        val modules = existing.modules.map { it.copy(lessons = it.lessons.toMutableList()) }
+            .toMutableList()
+        for (mod in incoming.modules) {
+            val target = modules.firstOrNull {
+                TutorialLogic.normalize(it.title) == TutorialLogic.normalize(mod.title)
+            }
+            if (target == null) {
+                if (modules.size < 8) modules += mod.copy(lessons = mod.lessons.take(8))
+            } else {
+                val lessons = target.lessons.toMutableList()
+                for (lesson in mod.lessons) {
+                    if (lessons.none {
+                            TutorialLogic.normalize(it.title) ==
+                                TutorialLogic.normalize(lesson.title)
+                        } && lessons.size < 8) lessons += lesson
+                }
+                modules[modules.indexOf(target)] = target.copy(lessons = lessons)
+            }
+        }
+        return existing.copy(
+            matchKeywords = (existing.matchKeywords + incoming.matchKeywords).distinct(),
+            modules = modules)
+    }
+
+    /** Capítulo genérico de vídeo recém-salvo ("Início"), que a IA substitui. */
+    fun hasGenericChapters(t: Tutorial): Boolean =
+        t.chapters.isEmpty() || (t.chapters.size == 1 &&
+            TutorialLogic.normalize(t.chapters[0].title) == "inicio")
+
     /** Aula concluída = todos os capítulos marcados (progresso já existente). */
     fun lessonDone(t: Tutorial, done: Set<String>): Boolean =
         t.chapters.isNotEmpty() && t.chapters.indices.all { "${t.id}:$it" in done }
+}
+
+/** O que a IA reconheceu de um vídeo: tópicos + lugar na hierarquia do curso. */
+data class AiRecognition(
+    val courseTitle: String,
+    val moduleTitle: String,
+    val lessonTitle: String,
+    val plan: CoursePlan,
+    val chapters: List<TutorialChapter>
+)
+
+/**
+ * IA reconhece e faz os tópicos (chave do próprio Fernando, uma por vez).
+ * Um único pedido gera: os TÓPICOS do vídeo (capítulos com tempo estimado,
+ * passos e comandos) e a HIERARQUIA da matéria (curso -> módulos -> aulas,
+ * básico -> avançado) com o lugar desta aula nela — mesmo matéria nova.
+ * A estrutura gerada fica guardada no aparelho e é reusada nos próximos
+ * vídeos do curso. Sem chave, nada disso roda: valem as regras atuais.
+ */
+object AiLogic {
+    fun buildPrompt(t: Tutorial, description: String = "",
+                    existingPlan: CoursePlan? = null): String = buildString {
+        append("Você organiza tutoriais em vídeo em cursos. Analise este vídeo:\n")
+        append("Título: ${t.title}\n")
+        if (t.topic.isNotBlank()) append("Tema pesquisado: ${t.topic}\n")
+        if (description.isNotBlank())
+            append("Descrição do vídeo:\n${description.take(3000)}\n")
+        if (!CourseLogic.hasGenericChapters(t)) {
+            append("Capítulos já conhecidos:\n")
+            for (c in t.chapters)
+                append("${TutorialLogic.formatTime(c.startSeconds)} ${c.title}\n")
+        }
+        if (existingPlan != null) {
+            append("\nEste curso já existe no aparelho. Reuse exatamente estes ")
+            append("módulos e aulas, só acrescentando se faltar algo:\n")
+            append("Curso: ${existingPlan.title}\n")
+            for (m in existingPlan.modules)
+                append("- ${m.title}: ${m.lessons.joinToString("; ") { it.title }}\n")
+        }
+        append("\nResponda SOMENTE neste formato exato, em português, sem texto fora dele:\n")
+        append("CURSO: nome curto da matéria/curso\n")
+        append("MODULO: módulo deste vídeo na ordem de aprendizado\n")
+        append("AULA: nome curto desta aula\n")
+        append("ESTRUTURA:\n")
+        append("- Módulo 1 (mais básico): Aula um; Aula dois; Aula três\n")
+        append("- Módulo 2: Aula quatro; Aula cinco\n")
+        append("TOPICOS:\n")
+        append("00:00 Título do tópico | Passo um; Passo dois \$ comando (se houver)\n")
+        append("02:30 Próximo tópico | Passo um; Passo dois\n")
+        append("\nRegras: estrutura com 3 a 6 módulos do básico ao avançado, ")
+        append("2 a 4 aulas por módulo, e a aula deste vídeo tem que estar na estrutura. ")
+        append("Tópicos: 4 a 8 capítulos do vídeo, tempos crescentes começando em 00:00 ")
+        append("(estimados pelo conteúdo, ou os da descrição se houver), ")
+        append("2 a 4 passos curtos por capítulo e comando depois de \$ só quando houver comando de verdade.")
+    }
+
+    private fun cleanLine(raw: String): String = raw.trim()
+        .trim('*', '#', '`', ' ')
+        .replace(Regex("^[-•]\\s*"), "")
+        .trim()
+
+    private fun fieldValue(line: String, vararg names: String): String? {
+        val norm = TutorialLogic.normalize(line)
+        for (name in names) {
+            if (norm.startsWith("$name:")) return line.substringAfter(':').trim()
+                .trim('*', '`', '"', ' ')
+        }
+        return null
+    }
+
+    private val stopWords = setOf("para", "com", "sem", "uma", "uns", "umas", "dos", "das",
+        "de", "do", "da", "em", "no", "na", "nos", "nas", "e", "o", "a", "ao", "aos",
+        "como", "que", "seu", "sua", "mais", "pelo", "pela")
+
+    /** Palavras-chave de uma aula planejada, para casar vídeos futuros nela. */
+    fun lessonKeywords(title: String): List<String> =
+        TutorialLogic.normalize(title).split(Regex("[^a-z0-9]+"))
+            .filter { it.length > 3 && it !in stopWords }.distinct()
+
+    fun courseIdFor(courseTitle: String): String =
+        "ia-" + TutorialLogic.normalize(courseTitle)
+            .replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "curso" }
+
+    /**
+     * Lê a resposta da IA tolerando markdown, acentos e texto extra:
+     * só aproveita as linhas do formato. Null = não veio nada utilizável
+     * (sem curso ou sem tópicos), e a tela avisa sem apagar o que existe.
+     */
+    fun parseRecognition(text: String): AiRecognition? {
+        var course = ""; var module = ""; var lesson = ""
+        val modules = mutableListOf<PlannedModule>()
+        val topicLines = mutableListOf<String>()
+        var section = ""
+        for (raw in text.lines()) {
+            val line = cleanLine(raw)
+            if (line.isEmpty()) continue
+            val norm = TutorialLogic.normalize(line).trimEnd(':')
+            when {
+                norm == "estrutura" -> { section = "estrutura"; continue }
+                norm == "topicos" || norm == "capitulos" -> { section = "topicos"; continue }
+            }
+            val courseValue = fieldValue(line, "curso")
+            if (courseValue != null) { course = courseValue; continue }
+            val moduleValue = fieldValue(line, "modulo")
+            if (moduleValue != null) { module = moduleValue; continue }
+            val lessonValue = fieldValue(line, "aula")
+            if (lessonValue != null) { lesson = lessonValue; continue }
+            if (section == "estrutura" && line.contains(':')) {
+                val modTitle = line.substringBefore(':').trim().trim('*', '`', ' ')
+                val lessons = line.substringAfter(':').split(';', ',')
+                    .map { it.trim().trim('*', '`', '.', ' ') }
+                    .filter { it.length >= 2 }.distinct().take(8)
+                if (modTitle.isNotEmpty() && lessons.isNotEmpty() && modules.size < 8)
+                    modules += PlannedModule(modTitle,
+                        lessons.map { PlannedLesson(it, lessonKeywords(it)) })
+            } else if (section == "topicos" ||
+                Regex("""^\d{1,2}:\d{2}(:\d{2})?\s+\S""").containsMatchIn(line)) {
+                topicLines += line
+            }
+        }
+        val chapters = TutorialLogic.parseManualChapters(topicLines.joinToString("\n"))
+            .distinctBy { it.startSeconds }.take(12)
+        if (course.isEmpty() || chapters.isEmpty()) return null
+        if (module.isEmpty()) module = modules.firstOrNull()?.title ?: "Primeiros passos"
+        if (lesson.isEmpty()) lesson = chapters.first().title
+        // A aula deste vídeo tem que existir na estrutura guardada.
+        val mi = modules.indexOfFirst {
+            TutorialLogic.normalize(it.title) == TutorialLogic.normalize(module)
+        }
+        if (mi < 0) {
+            modules += PlannedModule(module,
+                listOf(PlannedLesson(lesson, lessonKeywords(lesson))))
+        } else if (modules[mi].lessons.none {
+                TutorialLogic.normalize(it.title) == TutorialLogic.normalize(lesson)
+            }) {
+            modules[mi] = modules[mi].copy(
+                lessons = modules[mi].lessons +
+                    PlannedLesson(lesson, lessonKeywords(lesson)))
+        }
+        val plan = CoursePlan(
+            id = courseIdFor(course),
+            title = course,
+            matchKeywords = listOf(TutorialLogic.normalize(course)),
+            modules = modules)
+        return AiRecognition(course, module, lesson, plan, chapters)
+    }
 }

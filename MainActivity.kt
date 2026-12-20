@@ -39,6 +39,12 @@ class MainActivity : Activity() {
     private val textMuted = Color.parseColor("#9AA8BE")
 
     private lateinit var tutorials: MutableList<Tutorial>
+    /** Hierarquias de curso geradas pela IA e guardadas no aparelho. */
+    private lateinit var aiPlans: MutableList<CoursePlan>
+    /** Vídeo gerando tópicos agora (tela mostra o aviso, sem travar). */
+    private var generatingTopicsId: String? = null
+    /** Geração automática tentada nesta sessão, para não gastar cota em loop. */
+    private val aiAttemptedIds = mutableSetOf<String>()
     private var current: Tutorial? = null
     private lateinit var done: MutableSet<String>
     private val expanded = mutableSetOf<Int>()
@@ -74,6 +80,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tutorials = TutorialStore.loadTutorials(this)
+        aiPlans = TutorialStore.loadAiPlans(this)
         done = TutorialStore.doneSet(this)
         // Abre na tela inicial; resultado só depois da pesquisa.
         showHome()
@@ -507,16 +514,111 @@ class MainActivity : Activity() {
                             if (current?.id == t.id) current = updated
                             if (onCourses) renderCourses()
                             else if (current?.id == t.id && ::content.isInitialized) renderContent()
+                            // Com o título real e chave ativa, a IA já faz os
+                            // tópicos e reconhece o curso deste vídeo salvo.
+                            maybeAutoGenerateTopics(updated)
                         }
                     }
                 }
-            } catch (e: Exception) { /* mantém título genérico */ }
+            } catch (e: Exception) {
+                // Mantém título genérico; com tema pesquisado a IA ainda reconhece.
+                runOnUiThread { maybeAutoGenerateTopics(t) }
+            }
+        }.start()
+    }
+
+    /** IA ativa e chave dela, ou null sem chave (aí valem só as regras). */
+    private fun activeAi(): Pair<String, String>? {
+        val provider = AiKeyStore.provider(this)
+        val key = AiKeyStore.loadKey(this, provider)
+        return if (key.isNullOrEmpty()) null else provider to key
+    }
+
+    /**
+     * Com chave ativa, abrir/salvar um vídeo ainda com o capítulo genérico
+     * gera os tópicos e reconhece o curso sozinho, sem travar a tela.
+     * Sem chave não pede nada: fica como está. Uma tentativa por sessão;
+     * o botão "Gerar tópicos com IA" tenta de novo quando ele quiser.
+     */
+    private fun maybeAutoGenerateTopics(t: Tutorial, description: String = "") {
+        if (activeAi() == null) return
+        if (t.id == "exemplo-node-express") return // exemplo: só pelo botão
+        if (!CourseLogic.hasGenericChapters(t) && t.courseId.isNotEmpty()) return
+        if (t.id in aiAttemptedIds || generatingTopicsId == t.id) return
+        if (t.title == "Tutorial do YouTube" && t.topic.isBlank() &&
+            description.isBlank()) return // espera o título real chegar
+        aiAttemptedIds += t.id
+        generateTopicsWithAi(t, description,
+            replaceChapters = CourseLogic.hasGenericChapters(t), automatic = true)
+    }
+
+    /**
+     * IA faz os tópicos e reconhece curso/módulo/aula, guardando a
+     * estrutura no aparelho para reusar nos próximos vídeos do curso.
+     */
+    private fun generateTopicsWithAi(t: Tutorial, description: String = "",
+                                     replaceChapters: Boolean = true,
+                                     automatic: Boolean = false) {
+        val (provider, key) = activeAi() ?: run {
+            if (!automatic) {
+                toast("Cole sua chave Gemini ou NVIDIA para a IA fazer os tópicos.")
+                showAiSettings()
+            }
+            return
+        }
+        if (generatingTopicsId == t.id) return
+        generatingTopicsId = t.id
+        if (current?.id == t.id && ::content.isInitialized && !onHome && !onCourses)
+            renderContent()
+        val existingPlan = aiPlans.firstOrNull { it.id == t.courseId }
+            ?: aiPlans.firstOrNull { plan ->
+                CourseLogic.planFor(t, aiPlans).id == plan.id
+            }
+        Thread {
+            val result = try {
+                Result.success(AiClient.recognize(provider, key, t, description, existingPlan))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            runOnUiThread {
+                if (generatingTopicsId == t.id) generatingTopicsId = null
+                result.onSuccess { rec ->
+                    val merged = CourseLogic.mergeAiPlan(
+                        aiPlans.firstOrNull { it.id == rec.plan.id }, rec.plan)
+                    aiPlans.removeAll { it.id == merged.id }
+                    aiPlans.add(0, merged)
+                    TutorialStore.saveAiPlans(this, aiPlans)
+                    val idx = tutorials.indexOfFirst { it.id == t.id }
+                    if (idx >= 0) {
+                        val old = tutorials[idx]
+                        val updated = old.copy(
+                            chapters = if (replaceChapters) rec.chapters else old.chapters,
+                            topic = old.topic.ifBlank { rec.courseTitle },
+                            courseId = merged.id,
+                            moduleTitle = rec.moduleTitle,
+                            lessonTitle = rec.lessonTitle)
+                        tutorials[idx] = updated
+                        TutorialStore.saveTutorials(this, tutorials)
+                        if (current?.id == t.id) {
+                            current = updated
+                            expanded.clear(); expanded += 0
+                        }
+                    }
+                    toast("Tópicos prontos: Curso ${rec.courseTitle} · ${rec.moduleTitle}")
+                }.onFailure { e ->
+                    toast(e.message ?: "A IA não conseguiu gerar os tópicos.")
+                }
+                if (onCourses) renderCourses()
+                else if (current?.id == t.id && ::content.isInitialized && !onHome)
+                    renderContent()
+            }
         }.start()
     }
 
     private fun openTutorial(t: Tutorial) {
         current = t; expanded.clear(); expanded += 0
         showResult()
+        maybeAutoGenerateTopics(t)
     }
 
     /** Tela de resultado (depois da pesquisa): player fixo + tópicos + chatbot. */
@@ -709,7 +811,7 @@ class MainActivity : Activity() {
             return
         }
         // Lugar da aula na hierarquia do curso; tocar abre Meus cursos.
-        CourseLogic.placementLabel(tutorials, t)?.let { place ->
+        CourseLogic.placementLabel(tutorials, t, aiPlans)?.let { place ->
             content.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 isClickable = true; isFocusable = true
@@ -726,6 +828,26 @@ class MainActivity : Activity() {
                 setOnClickListener { showCourses(fromResult = true) }
             })
         }
+        // Botão visível: IA faz os tópicos e reconhece o curso deste vídeo.
+        val generating = generatingTopicsId == t.id
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) }
+            addView(iconChip(IconKind.BULB,
+                if (generating) "Gerando tópicos com IA..." else "Gerar tópicos com IA",
+                12.5f, filled = !generating) {
+                if (!generating) generateTopicsWithAi(t)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+                alpha = if (generating) 0.6f else 1f
+            })
+            if (generating) addView(label(
+                "Reconhecendo o curso e montando os tópicos...", 12f, textMuted)
+                .apply { setPadding(dp(9), 0, 0, 0) })
+        })
         content.addView(oneLine(label(
             "Tópicos do Tutorial (Clique para pular no vídeo)", 14f, textMain, true)))
         // Chips pequenos roláveis.
@@ -1032,6 +1154,9 @@ class MainActivity : Activity() {
                 val title = titleF.text.toString().trim().ifEmpty { "Tutorial $videoId" }
                 val t = Tutorial("t-${System.currentTimeMillis()}", title, videoId, chapters)
                 tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
+                // Com chave, a IA reconhece curso/módulo/aula usando também a
+                // descrição; capítulo manual/da descrição não é apagado.
+                maybeAutoGenerateTopics(t, descF.text.toString())
                 openTutorial(t)
                 toast("Tutorial salvo com ${chapters.size} capítulo(s).")
             }
@@ -1111,7 +1236,7 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
         // Abre expandido o curso da aula atual (ou o primeiro).
         if (expandedCourses.isEmpty()) {
-            val courses = CourseLogic.buildCourses(tutorials)
+            val courses = CourseLogic.buildCourses(tutorials, aiPlans)
             val currentCourse = courses.firstOrNull { c ->
                 c.modules.any { m -> m.lessons.any { it.tutorial?.id == current?.id } }
             } ?: courses.firstOrNull()
@@ -1127,7 +1252,7 @@ class MainActivity : Activity() {
     private fun renderCourses() {
         if (!::coursesContainer.isInitialized) return
         coursesContainer.removeAllViews()
-        for (course in CourseLogic.buildCourses(tutorials)) {
+        for (course in CourseLogic.buildCourses(tutorials, aiPlans)) {
             val open = course.id in expandedCourses
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1225,10 +1350,22 @@ class MainActivity : Activity() {
 
     private fun showAiSettings() {
         var provider = AiKeyStore.provider(this)
-        val info = label("Uma IA por vez. A chave fica criptografada só neste aparelho.", 13f, textMuted)
-        val toggleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val info = label(
+            "Cole sua chave: a IA passa a fazer os tópicos dos vídeos salvos " +
+            "e a reconhecer o curso, o módulo e a aula de cada um. " +
+            "Uma IA por vez, chave criptografada só neste aparelho.",
+            13f, textMuted).apply { setLineSpacing(0f, 1.2f) }
+        val toggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10) }
+        }
         val keyF = field("Cole a chave da IA ativa")
+        val status = label("", 12.5f, textMuted).apply { setPadding(0, dp(9), 0, 0) }
         lateinit var geminiBtn: Button; lateinit var nvidiaBtn: Button
+        lateinit var testBtn: Button
+        fun providerName() = if (provider == "nvidia") "NVIDIA" else "Gemini"
         fun refresh() {
             geminiBtn.text = "Gemini"; nvidiaBtn.text = "NVIDIA"
             geminiBtn.background = rounded(if (provider == "gemini") accent else card, 16, stroke)
@@ -1237,6 +1374,9 @@ class MainActivity : Activity() {
             nvidiaBtn.setTextColor(if (provider == "nvidia") Color.WHITE else textMuted)
             val has = !AiKeyStore.loadKey(this, provider).isNullOrEmpty()
             keyF.hint = if (has) "Chave salva (cole outra para trocar)" else "Cole a chave da IA ativa"
+            status.text = if (has) "Chave ${providerName()} salva neste aparelho."
+                else "Sem chave ${providerName()} salva ainda."
+            status.setTextColor(textMuted)
         }
         geminiBtn = smallButton("Gemini", 13f) { provider = "gemini"; refresh() }
             .apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)) }
@@ -1246,15 +1386,58 @@ class MainActivity : Activity() {
                     .apply { marginStart = dp(8) }
             }
         toggleRow.addView(geminiBtn); toggleRow.addView(nvidiaBtn)
+        // Testar salva a chave colada e confirma na hora se ela funciona.
+        testBtn = smallButton("Testar chave", 13f, selected = true) {
+            val typed = keyF.text.toString().trim()
+            if (typed.isNotEmpty()) {
+                AiKeyStore.setProvider(this, provider)
+                AiKeyStore.saveKey(this, provider, typed)
+            }
+            val key = typed.ifEmpty { AiKeyStore.loadKey(this, provider) ?: "" }
+            if (key.isEmpty()) {
+                status.text = "Cole a chave ${providerName()} primeiro."
+                status.setTextColor(textMuted)
+                return@smallButton
+            }
+            val testingProvider = provider
+            testBtn.isEnabled = false
+            status.text = "Testando a chave ${providerName()}..."
+            status.setTextColor(textMuted)
+            Thread {
+                val error = try { AiClient.testKey(testingProvider, key); null }
+                    catch (e: Exception) { e.message ?: "A IA não respondeu." }
+                runOnUiThread {
+                    testBtn.isEnabled = true
+                    if (error == null) {
+                        AiKeyStore.setProvider(this, testingProvider)
+                        status.text = "Chave funcionando. A IA já faz os tópicos " +
+                            "e reconhece o curso dos vídeos que você salvar."
+                        status.setTextColor(accent)
+                        toast("Chave ${if (testingProvider == "nvidia") "NVIDIA" else "Gemini"} funcionando.")
+                    } else {
+                        status.text = error
+                        status.setTextColor(textMain)
+                    }
+                }
+            }.start()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)).apply { topMargin = dp(10) }
+        }
         refresh()
         AlertDialog.Builder(this).setTitle("IA do chatbot")
-            .setView(dialogBox(info, toggleRow, keyF,
-                label("Gemini: aistudio.google.com/apikey\nNVIDIA: build.nvidia.com, Generate API Key", 12f, textMuted)))
+            .setView(ScrollView(this).apply {
+                addView(dialogBox(info, toggleRow, keyF, testBtn, status,
+                    label("Gemini: aistudio.google.com/apikey\nNVIDIA: build.nvidia.com, Generate API Key",
+                        12f, textMuted).apply { setPadding(0, dp(9), 0, 0) }))
+            })
             .setPositiveButton("Salvar") { _, _ ->
                 AiKeyStore.setProvider(this, provider)
                 val k = keyF.text.toString().trim()
                 if (k.isNotEmpty()) AiKeyStore.saveKey(this, provider, k)
-                toast("IA ativa: ${if (provider == "nvidia") "NVIDIA" else "Gemini"}")
+                val has = !AiKeyStore.loadKey(this, provider).isNullOrEmpty()
+                toast(if (has) "IA ativa: ${providerName()}. Salve um vídeo e ela faz os tópicos."
+                    else "Sem chave: o app continua pelas regras, sem IA.")
             }
             .setNeutralButton("Apagar chave") { _, _ ->
                 AiKeyStore.deleteKey(this, provider); toast("Chave apagada.")

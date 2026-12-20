@@ -38,7 +38,8 @@ object TutorialStore {
                 // "topic" não existe nos salvos antigos: vira "" e o curso
                 // é achado pelo título, sem perder capítulos/concluído.
                 out += Tutorial(o.optString("id"), o.optString("title"), o.optString("videoId"), chs,
-                    o.optString("topic"))
+                    o.optString("topic"), o.optString("courseId"),
+                    o.optString("moduleTitle"), o.optString("lessonTitle"))
             }
             if (out.isEmpty()) mutableListOf(TutorialLogic.sampleTutorial())
             else out.map {
@@ -55,7 +56,8 @@ object TutorialStore {
         val arr = JSONArray()
         for (t in list) {
             val o = JSONObject().put("id", t.id).put("title", t.title).put("videoId", t.videoId)
-                .put("topic", t.topic)
+                .put("topic", t.topic).put("courseId", t.courseId)
+                .put("moduleTitle", t.moduleTitle).put("lessonTitle", t.lessonTitle)
             val ca = JSONArray()
             for (c in t.chapters) {
                 val co = JSONObject().put("title", c.title).put("start", c.startSeconds)
@@ -84,6 +86,55 @@ object TutorialStore {
         val h = history(ctx); h.add(0, entry)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("history", h.take(50).joinToString("\n")).apply()
+    }
+
+    /** Hierarquias de curso geradas pela IA, guardadas para reusar no curso. */
+    fun loadAiPlans(ctx: Context): MutableList<CoursePlan> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("ai_courses", null)
+        if (raw.isNullOrEmpty()) return mutableListOf()
+        return try {
+            val arr = JSONArray(raw); val out = mutableListOf<CoursePlan>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i); val modules = mutableListOf<PlannedModule>()
+                val ma = o.optJSONArray("modules") ?: JSONArray()
+                for (j in 0 until ma.length()) {
+                    val m = ma.getJSONObject(j); val lessons = mutableListOf<PlannedLesson>()
+                    val la = m.optJSONArray("lessons") ?: JSONArray()
+                    for (k in 0 until la.length()) {
+                        val l = la.getJSONObject(k)
+                        val kw = mutableListOf<String>()
+                        val ka = l.optJSONArray("keywords") ?: JSONArray()
+                        for (n in 0 until ka.length()) kw += ka.optString(n)
+                        lessons += PlannedLesson(l.optString("title"), kw)
+                    }
+                    modules += PlannedModule(m.optString("title"), lessons)
+                }
+                val match = mutableListOf<String>()
+                val ka = o.optJSONArray("matchKeywords") ?: JSONArray()
+                for (n in 0 until ka.length()) match += ka.optString(n)
+                out += CoursePlan(o.optString("id"), o.optString("title"), match, modules)
+            }
+            out
+        } catch (e: Exception) { mutableListOf() }
+    }
+
+    fun saveAiPlans(ctx: Context, plans: List<CoursePlan>) {
+        val arr = JSONArray()
+        for (p in plans) {
+            val o = JSONObject().put("id", p.id).put("title", p.title)
+                .put("matchKeywords", JSONArray(p.matchKeywords))
+            val ma = JSONArray()
+            for (m in p.modules) {
+                val la = JSONArray()
+                for (l in m.lessons) la.put(JSONObject().put("title", l.title)
+                    .put("keywords", JSONArray(l.keywords)))
+                ma.put(JSONObject().put("title", m.title).put("lessons", la))
+            }
+            arr.put(o.put("modules", ma))
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("ai_courses", arr.toString()).apply()
     }
 }
 
@@ -146,6 +197,26 @@ object AiClient {
         return if (provider == "nvidia") askNvidia(key, context) else askGemini(key, context)
     }
 
+    /** Testa a chave com um pedido mínimo. Bloqueante; fora da thread principal. */
+    fun testKey(provider: String, key: String) {
+        val text = if (provider == "nvidia") askNvidia(key, "Responda só: ok")
+            else askGemini(key, "Responda só: ok")
+        if (text.isBlank()) throw RuntimeException("A IA não retornou texto.")
+    }
+
+    /**
+     * IA reconhece o vídeo e faz os tópicos + a hierarquia do curso.
+     * Bloqueante; fora da thread principal. Lança com mensagem honesta e curta.
+     */
+    fun recognize(provider: String, key: String, tutorial: Tutorial,
+                  description: String = "",
+                  existingPlan: CoursePlan? = null): AiRecognition {
+        val prompt = AiLogic.buildPrompt(tutorial, description, existingPlan)
+        val text = if (provider == "nvidia") askNvidia(key, prompt) else askGemini(key, prompt)
+        return AiLogic.parseRecognition(text)
+            ?: throw RuntimeException("A IA não retornou tópicos utilizáveis. Tente de novo.")
+    }
+
     /** Gera tópicos/passos para uma pesquisa sem vídeo. Bloqueante; fora da thread principal. */
     fun generateChapters(provider: String, key: String, query: String): List<TutorialChapter> {
         val prompt = "Monte um tutorial passo a passo em português sobre: $query\n" +
@@ -159,6 +230,14 @@ object AiClient {
     }
 
     private fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
+        try { return postOrThrow(url, headers, body) }
+        catch (e: RuntimeException) { throw e }
+        catch (e: Exception) {
+            throw RuntimeException("Sem internet ou a IA não respondeu. Tente de novo.")
+        }
+    }
+
+    private fun postOrThrow(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"; conn.connectTimeout = 20000; conn.readTimeout = 30000
         conn.doOutput = true

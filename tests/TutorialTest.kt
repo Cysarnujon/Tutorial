@@ -177,6 +177,108 @@ class TutorialTest {
         assertFalse(CourseLogic.lessonDone(sample, emptySet()))
     }
 
+    @Test fun aiRecognitionParsesTopicsAndHierarchy() {
+        // Matéria nova (sem mapa pronto): a IA monta tópicos + hierarquia.
+        val text = """
+            CURSO: Violão
+            MODULO: Ritmo e levadas
+            AULA: Levada de samba no violão
+            ESTRUTURA:
+            - Primeiros passos: Conhecer o violão; Primeiros acordes
+            - Ritmo e levadas: Batida básica; Levada de samba no violão; Levada de bossa nova
+            - Repertório: Tocar a primeira música completa
+            TOPICOS:
+            00:00 O padrão da levada | Ouça a contagem; Marque o tempo com o pé
+            02:10 Mão direita passo a passo | Polegar no baixo; Dedos nas cordas agudas
+            05:40 Juntando com os acordes | Troque de acorde sem parar a levada
+        """.trimIndent()
+        val rec = AiLogic.parseRecognition(text)
+        assertNotNull(rec)
+        assertEquals("Violão", rec!!.courseTitle)
+        assertEquals("Ritmo e levadas", rec.moduleTitle)
+        assertEquals("ia-violao", rec.plan.id)
+        assertEquals(3, rec.plan.modules.size)
+        assertEquals(3, rec.chapters.size)
+        assertEquals(130, rec.chapters[1].startSeconds)
+        assertEquals(2, rec.chapters[1].steps.size)
+        // A aula reconhecida existe na estrutura guardada.
+        assertTrue(rec.plan.modules[1].lessons.any { it.title == rec.lessonTitle })
+    }
+
+    @Test fun aiRecognitionToleratesMarkdownAndCommands() {
+        val text = """
+            Claro! Aqui está:
+            **CURSO:** Python
+            **MÓDULO:** Fundamentos
+            **AULA:** Laços for e while
+            **ESTRUTURA:**
+            - Primeiros passos: Instalar o Python; Primeiros comandos
+            - Fundamentos: Condicionais; Laços for e while
+            **TÓPICOS:**
+            00:00 Para que servem os laços | Repete sem copiar código
+            01:30 O for na prática | Rode o exemplo ${'$'} python lacos.py; Mude o limite
+        """.trimIndent()
+        val rec = AiLogic.parseRecognition(text)
+        assertNotNull(rec)
+        assertEquals("Python", rec!!.courseTitle)
+        assertEquals("Fundamentos", rec.moduleTitle)
+        assertEquals("python lacos.py", rec.chapters[1].steps[0].command)
+        // Sem curso ou sem tópicos: nada utilizável, não apaga o que existe.
+        assertNull(AiLogic.parseRecognition("desculpe, não consegui"))
+        assertNull(AiLogic.parseRecognition("CURSO: Python\nsem topicos aqui"))
+        assertNull(AiLogic.parseRecognition("TOPICOS:\n00:00 Intro | Passo"))
+    }
+
+    @Test fun aiPlanIsReusedForNextVideosOfCourse() {
+        val rec = AiLogic.parseRecognition("""
+            CURSO: Violão
+            MODULO: Ritmo e levadas
+            AULA: Levada de samba no violão
+            ESTRUTURA:
+            - Primeiros passos: Conhecer o violão; Primeiros acordes
+            - Ritmo e levadas: Batida básica; Levada de samba no violão
+            TOPICOS:
+            00:00 O padrão da levada | Ouça a contagem
+        """.trimIndent())!!
+        val first = savedVideo("v1", "Levada de samba no violão", "violão")
+            .copy(chapters = rec.chapters, courseId = rec.plan.id,
+                moduleTitle = rec.moduleTitle, lessonTitle = rec.lessonTitle)
+        // Próximo vídeo do curso, ainda sem reconhecimento próprio:
+        // reusa a estrutura guardada em vez da genérica.
+        val next = savedVideo("v2", "Primeiros acordes no violão para iniciantes", "violão")
+        val courses = CourseLogic.buildCourses(listOf(first, next), listOf(rec.plan))
+        assertEquals(1, courses.size)
+        assertEquals("Violão", courses[0].title)
+        assertEquals(listOf("Primeiros passos", "Ritmo e levadas"),
+            courses[0].modules.map { it.title })
+        val saved = courses[0].modules.flatMap { it.lessons }
+            .filter { it.tutorial != null }.map { it.tutorial!!.id }
+        assertEquals(listOf("v2", "v1"), saved)
+        assertEquals("Curso Violão · Ritmo e levadas · Aula 04",
+            CourseLogic.placementLabel(listOf(first, next), first, listOf(rec.plan)))
+        // Juntar estrutura nova não apaga módulos/aulas já guardados.
+        val bigger = AiLogic.parseRecognition("""
+            CURSO: Violão
+            MODULO: Repertório
+            AULA: Primeira música completa
+            ESTRUTURA:
+            - Primeiros passos: Conhecer o violão; Afinar o violão
+            - Repertório: Primeira música completa
+            TOPICOS:
+            00:00 A música inteira | Toque junto
+        """.trimIndent())!!
+        val merged = CourseLogic.mergeAiPlan(rec.plan, bigger.plan)
+        assertEquals(3, merged.modules.size)
+        assertTrue(merged.modules[0].lessons.any { it.title == "Primeiros acordes" })
+        assertTrue(merged.modules[0].lessons.any { it.title == "Afinar o violão" })
+        assertTrue(merged.modules[1].lessons.any { it.title == "Levada de samba no violão" })
+    }
+
+    @Test fun genericChaptersAreWhatAiReplaces() {
+        assertTrue(CourseLogic.hasGenericChapters(savedVideo("g1", "Qualquer vídeo")))
+        assertFalse(CourseLogic.hasGenericChapters(TutorialLogic.sampleTutorial()))
+    }
+
     @Test fun formatTimeWorks() {
         assertEquals("01:15", TutorialLogic.formatTime(75))
         assertEquals("12:40", TutorialLogic.formatTime(760))

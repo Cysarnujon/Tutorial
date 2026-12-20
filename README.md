@@ -28,9 +28,19 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   é o comando copiável). Editar/excluir em menu de opções, em Editar capítulos.
 - **Chatbot**: campo embaixo com microfone. Sem chave, responde buscando
   nos capítulos/passos e diz honestamente quando não acha. Com chave
-  **Gemini ou NVIDIA** colada em menu de opções, em IA do chatbot (criptografada só no aparelho, uma IA
-  por vez, padrão do Nexa), responde com IA usando o conteúdo do tutorial
-  como contexto.
+  **Gemini ou NVIDIA** colada no ícone de pessoa (ou menu de opções), em
+  **IA do chatbot** — com **Salvar** e **Testar chave**, que confirma na
+  hora se a chave funciona — responde com IA usando o conteúdo do
+  tutorial como contexto. Uma IA por vez, chave criptografada só no aparelho.
+- **IA reconhece e faz os tópicos** (com chave ativa): ao salvar/abrir um
+  vídeo ainda com o capítulo genérico "Início", a IA gera os **tópicos**
+  (capítulos com tempo estimado, passos e comandos) a partir do
+  título/descrição/tema e reconhece **curso, módulo e aula** do vídeo,
+  montando a hierarquia da matéria mesmo se for matéria nova. A estrutura
+  gerada fica guardada no aparelho e é reusada nos próximos vídeos do
+  curso. Na tela do vídeo há o botão **Gerar tópicos com IA** (mostra
+  "Gerando tópicos com IA..." sem travar a tela). Sem chave, nada muda e
+  o app não fica pedindo chave: valem as regras.
 - **Meus cursos** (ícone de marcador, menu de opções ou ícone de pessoa
   na inicial): cada vídeo salvo vira uma **aula** de um **curso**,
   organizado por hierarquia de conteúdo (curso -> módulos -> aulas) na
@@ -61,8 +71,11 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   youtube-nocookie.com. Dono que desligou a incorporação bloqueia os dois
   hosts — nesse caso aparece a capa do vídeo na área do player, aviso
   curto e botão **Buscar outro vídeo**. Nenhum caminho abre fora do app.
-- Capítulos automáticos dependem da descrição ter os tempos; sem isso,
-  cadastre manualmente. Não há transcrição automática do áudio.
+- Sem chave, capítulos automáticos dependem da descrição ter os tempos.
+  Com chave, os tempos dos tópicos gerados são estimados pela IA a partir
+  do título/descrição (não há transcrição automática do áudio), então
+  podem não bater exatamente com o vídeo. Chave recusada ou limite
+  gratuito atingido mostram aviso curto e o que já existe não é apagado.
 - Sem chave de IA, o chatbot só sabe o que está nos capítulos/passos.
 
 ## Build
