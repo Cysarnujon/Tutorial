@@ -19,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -40,21 +41,24 @@ class MainActivity : Activity() {
     private val expanded = mutableSetOf<Int>()
     private lateinit var webView: WebView
     private lateinit var playerTitle: TextView
+    private lateinit var playerFallback: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var chatBox: LinearLayout
     private lateinit var chatScroll: ScrollView
     private lateinit var questionField: EditText
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var onHome = true
+    private var voiceForSearch = false
+    private lateinit var searchField: EditText
+    private lateinit var homeStatus: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tutorials = TutorialStore.loadTutorials(this)
         done = TutorialStore.doneSet(this)
-        current = tutorials.firstOrNull()
-        expanded += 0
-        buildUi()
-        loadVideo(current, 0)
+        // Abre na tela inicial; resultado só depois da pesquisa.
+        showHome()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -94,11 +98,10 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
-    private fun buildUi() {
+    private fun rootLayout(): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(bg)
         }
-        // Insets: nada sob a barra de status nem sob os botões do Android/teclado.
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(
@@ -111,12 +114,17 @@ class MainActivity : Activity() {
             }
             WindowInsets.CONSUMED
         }
+        return root
+    }
 
-        // Topo compacto do mockup: robô + título numa linha + ícones pequenos.
+    /** Topo compacto: robô + título numa linha. Inicial: pessoa/histórico. Resultado: salvos/histórico/⋮. */
+    private fun topBar(home: Boolean): LinearLayout {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
+        if (!home) top.addView(iconButton("←", "Voltar para a tela inicial", boxed = false) { showHome() }
+            .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = 0 })
         top.addView(label("🤖", 15f).apply {
             gravity = Gravity.CENTER; background = rounded(card2, 9, stroke)
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
@@ -124,12 +132,251 @@ class MainActivity : Activity() {
         top.addView(oneLine(label("TutorialAI Chatbot", 17f, textMain, true)).apply {
             setPadding(dp(8), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(iconButton("🔖", "Tutoriais salvos") { showSaved() })
-        top.addView(iconButton("🕘", "Histórico") { showHistory() })
-        val menuBtn = iconButton("⋮", "Mais opções", boxed = false) { }
-        menuBtn.setOnClickListener { showMenu(menuBtn) }
-        top.addView(menuBtn)
-        root.addView(top)
+        if (home) {
+            top.addView(iconButton("👤", "Salvos e configurações", boxed = false) { showProfileMenu() })
+            top.addView(iconButton("🕘", "Histórico", boxed = false) { showHistory() })
+        } else {
+            top.addView(iconButton("🔖", "Tutoriais salvos") { showSaved() })
+            top.addView(iconButton("🕘", "Histórico") { showHistory() })
+            val menuBtn = iconButton("⋮", "Mais opções", boxed = false) { }
+            menuBtn.setOnClickListener { showMenu(menuBtn) }
+            top.addView(menuBtn)
+        }
+        return top
+    }
+
+    private fun showProfileMenu() {
+        AlertDialog.Builder(this).setTitle("TutorialAI")
+            .setItems(arrayOf("🔖 Tutoriais salvos", "＋ Adicionar tutorial", "⚙️ IA do chatbot")) { _, which ->
+                when (which) { 0 -> showSaved(); 1 -> showAddTutorial(); else -> showAiSettings() }
+            }.setNegativeButton("Fechar", null).show()
+    }
+
+    /** Tela inicial igual à foto: resultado só aparece depois da pesquisa. */
+    private fun showHome() {
+        onHome = true
+        if (::webView.isInitialized) webView.loadUrl("about:blank")
+        val root = rootLayout()
+        root.addView(topBar(home = true))
+
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(10), dp(24), dp(10))
+        }
+        // Robô azul grande desenhado com emoji + brilhos, sem imagem externa.
+        val robotBox = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(150), dp(150))
+        }
+        robotBox.addView(label("🤖", 84f).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.parseColor("#14335E"), 75, Color.parseColor("#2563EB"))
+        }, FrameLayout.LayoutParams(dp(132), dp(132), Gravity.CENTER))
+        robotBox.addView(label("✨", 20f), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+        robotBox.addView(label("✦", 14f, accent), FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+        center.addView(robotBox)
+        center.addView(label("O que você quer\naprender hoje?", 27f, textMain, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0); setLineSpacing(0f, 1.12f)
+        })
+        center.addView(label("Aprenda com passo a passo interativo e\nvídeos do YouTube", 14f, textMuted).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0); setLineSpacing(0f, 1.2f)
+        })
+        val chips = listOf("💡 Como criar API", "🐍 Python", "🎨 Figma", "⚡ React")
+        var chipRow: LinearLayout? = null
+        chips.forEachIndexed { i, chip ->
+            if (i % 2 == 0) {
+                chipRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { topMargin = dp(if (i == 0) 22 else 10) }
+                }
+                center.addView(chipRow)
+            }
+            chipRow!!.addView(smallButton(chip, 13.5f) {
+                search(chip.substringAfter(' '))
+            }.apply {
+                setTextColor(textMain); setPadding(dp(16), 0, dp(16), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(38))
+                    .apply { marginStart = dp(5); marginEnd = dp(5) }
+            })
+        }
+        // Caminho honesto quando a pesquisa não casa com tutorial salvo.
+        homeStatus = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            background = rounded(card, 14, stroke); setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(20) }
+        }
+        center.addView(homeStatus)
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        scroll.addView(center)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Embaixo fixo: pesquisar ou colar link, acima dos botões do Android.
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(12))
+            setBackgroundColor(bg)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(card, 26, accent); setPadding(dp(14), 0, dp(4), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+        }
+        row.addView(label("🔍", 15f))
+        searchField = EditText(this).apply {
+            hint = "Pesquisar ou colar link do YouTube..."
+            setHintTextColor(textMuted); setTextColor(textMain); textSize = 14f
+            includeFontPadding = false; background = null
+            setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(dp(8), 0, dp(4), 0)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_SEND) {
+                    search(text.toString()); true
+                } else false
+            }
+        }
+        row.addView(searchField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        row.addView(iconButton("🎙️", "Pesquisar por voz", boxed = false) {
+            voiceForSearch = true; startVoice()
+        })
+        row.addView(sendButton("Pesquisar") { search(searchField.text.toString()) })
+        bottom.addView(row)
+        root.addView(bottom)
+        setContentView(root)
+        root.requestApplyInsets()
+    }
+
+    private fun sendButton(desc: String, onClick: () -> Unit) = Button(this).apply {
+        text = "➤"; contentDescription = desc; isAllCaps = false; textSize = 15f
+        includeFontPadding = false
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+        stateListAnimator = null; setPadding(0, 0, 0, 0)
+        setTextColor(Color.WHITE); background = rounded(accent, 21)
+        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginStart = dp(2) }
+        setOnClickListener { onClick() }
+    }
+
+    /** Pesquisa da tela inicial: link abre o vídeo; texto casa com salvo ou mostra o caminho honesto. */
+    private fun search(raw: String) {
+        val q = raw.trim()
+        if (q.isEmpty()) { toast("Pesquise um tema ou cole um link do YouTube."); return }
+        val videoId = TutorialLogic.parseYouTubeId(q)
+        if (videoId != null) {
+            val existing = tutorials.firstOrNull { it.videoId == videoId }
+            if (existing != null) { openTutorial(existing); return }
+            val t = Tutorial("t-${System.currentTimeMillis()}",
+                "Tutorial do YouTube", videoId,
+                listOf(TutorialChapter("Início", 0, listOf(
+                    TutorialStep("Assista ao vídeo e edite os capítulos em ⋮ → Editar capítulos")))))
+            tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
+            openTutorial(t)
+            fetchVideoTitle(t)
+            return
+        }
+        val match = TutorialLogic.findMatchingTutorial(tutorials, q)
+        if (match != null) { openTutorial(match); return }
+        showNoMatch(q)
+    }
+
+    private fun showNoMatch(query: String) {
+        if (!::homeStatus.isInitialized) return
+        homeStatus.removeAllViews(); homeStatus.visibility = View.VISIBLE
+        val provider = AiKeyStore.provider(this)
+        val hasKey = !AiKeyStore.loadKey(this, provider).isNullOrEmpty()
+        homeStatus.addView(label("Ainda não tenho um tutorial de “$query”.", 14f, textMain, true))
+        homeStatus.addView(label(
+            "Não vou inventar um vídeo. Escolha o caminho: buscar no YouTube e colar o link aqui, " +
+            if (hasKey) "ou gerar os tópicos com a IA ativa (${if (provider == "nvidia") "NVIDIA" else "Gemini"})."
+            else "ou colar sua chave Gemini/NVIDIA em 👤 → IA do chatbot para gerar os tópicos.",
+            12.5f, textMuted).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.2f) })
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10) }
+        }
+        btnRow.addView(smallButton("▶ Buscar no YouTube", 12.5f) {
+            val url = "https://www.youtube.com/results?search_query=" +
+                Uri.encode("$query tutorial passo a passo")
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            toast("Escolha o vídeo, copie o link e cole aqui na barra de pesquisa.")
+        }.apply {
+            setTextColor(textMain)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+        })
+        if (hasKey) btnRow.addView(smallButton("🤖 Gerar tópicos com IA", 12.5f) {
+            generateWithAi(query)
+        }.apply {
+            setTextColor(Color.WHITE); background = rounded(accent, 16)
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) }
+        })
+        homeStatus.addView(btnRow)
+    }
+
+    private fun generateWithAi(query: String) {
+        val provider = AiKeyStore.provider(this)
+        val key = AiKeyStore.loadKey(this, provider) ?: return
+        homeStatus.removeAllViews()
+        homeStatus.addView(label("Gerando tópicos de “$query” com a IA…", 13.5f, textMain))
+        Thread {
+            try {
+                val chapters = AiClient.generateChapters(provider, key, query)
+                runOnUiThread {
+                    val t = Tutorial("t-${System.currentTimeMillis()}",
+                        query.replaceFirstChar { it.uppercase() }, "", chapters)
+                    tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
+                    openTutorial(t)
+                    toast("Tópicos gerados. Cole um link do YouTube em ⋮ → Editar para ligar o vídeo.")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    showNoMatch(query)
+                    toast(e.message ?: "A IA falhou ao gerar os tópicos.")
+                }
+            }
+        }.start()
+    }
+
+    /** Título real do vídeo colado, via oEmbed público (sem chave). */
+    private fun fetchVideoTitle(t: Tutorial) {
+        Thread {
+            try {
+                val url = java.net.URL("https://www.youtube.com/oembed?url=" +
+                    java.net.URLEncoder.encode("https://www.youtube.com/watch?v=${t.videoId}", "UTF-8") +
+                    "&format=json")
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 8000; conn.readTimeout = 8000
+                if (conn.responseCode in 200..299) {
+                    val title = org.json.JSONObject(
+                        conn.inputStream.bufferedReader().readText()).optString("title")
+                    if (title.isNotBlank()) runOnUiThread {
+                        val idx = tutorials.indexOfFirst { it.id == t.id }
+                        if (idx >= 0) {
+                            val updated = tutorials[idx].copy(title = title)
+                            tutorials[idx] = updated
+                            TutorialStore.saveTutorials(this, tutorials)
+                            if (current?.id == t.id) { current = updated; renderContent() }
+                        }
+                    }
+                }
+            } catch (e: Exception) { /* mantém título genérico */ }
+        }.start()
+    }
+
+    private fun openTutorial(t: Tutorial) {
+        current = t; expanded.clear(); expanded += 0
+        showResult()
+    }
+
+    /** Tela de resultado (depois da pesquisa): player fixo + tópicos + chatbot. */
+    private fun showResult() {
+        onHome = false
+        val root = rootLayout()
+        root.addView(topBar(home = false))
 
         // Player FIXO no topo (não rola junto): só tópicos/capítulos rolam.
         val playerBox = FrameLayout(this).apply {
@@ -144,6 +391,11 @@ class MainActivity : Activity() {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.domStorageEnabled = true
             setBackgroundColor(Color.BLACK)
+            addJavascriptInterface(object {
+                @JavascriptInterface fun onPlayerError(code: Int) {
+                    runOnUiThread { showPlayerFallback(code) }
+                }
+            }, "Android")
             webViewClient = WebViewClient()
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -173,6 +425,15 @@ class MainActivity : Activity() {
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
             setOnClickListener { openInYouTube() }
         }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END))
+        // Capa + abrir no YouTube quando o embed é bloqueado (erro 152/150/101).
+        playerFallback = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            visibility = View.GONE; setBackgroundColor(Color.parseColor("#101A2E"))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setOnClickListener { openInYouTube() }
+        }
+        playerBox.addView(playerFallback, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(playerBox)
 
         // Área rolável: tópicos + capítulos.
@@ -223,7 +484,7 @@ class MainActivity : Activity() {
             }
         }
         row.addView(questionField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        row.addView(iconButton("🎙️", "Falar pergunta", boxed = false) { startVoice() })
+        row.addView(iconButton("🎙️", "Falar pergunta", boxed = false) { voiceForSearch = false; startVoice() })
         row.addView(Button(this).apply {
             text = "➤"; contentDescription = "Enviar pergunta"; isAllCaps = false; textSize = 15f
             includeFontPadding = false
@@ -238,6 +499,7 @@ class MainActivity : Activity() {
         setContentView(root)
         root.requestApplyInsets()
         renderContent()
+        loadVideo(current, 0)
     }
 
     private fun playerHeight(): Int {
@@ -279,7 +541,7 @@ class MainActivity : Activity() {
         val t = current
         playerTitle.text = t?.title ?: ""
         if (t == null) {
-            content.addView(label("Nenhum tutorial ainda. Toque em ⋮ → Adicionar tutorial.", 13f, textMuted))
+            content.addView(label("Nenhum tutorial ainda. Volte e pesquise um tema ou cole um link.", 13f, textMuted))
             return
         }
         content.addView(oneLine(label(
@@ -367,27 +629,55 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showPlayerFallback(code: Int) {
+        if (!::playerFallback.isInitialized) return
+        val t = current ?: return
+        playerFallback.removeAllViews()
+        playerFallback.addView(label("▶", 34f, Color.WHITE, true).apply { gravity = Gravity.CENTER })
+        playerFallback.addView(label(
+            "Este vídeo não toca incorporado (erro $code).\nToque para assistir no YouTube.",
+            13.5f, textMain).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
+        playerFallback.addView(smallButton("Assistir o vídeo no YouTube", 13f) { openInYouTube() }
+            .apply {
+                setTextColor(Color.BLACK); background = rounded(Color.WHITE, 18)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { topMargin = dp(12) }
+            })
+        // Capa do vídeo atrás do aviso.
+        if (t.videoId.isNotEmpty()) {
+            webView.loadDataWithBaseURL(null,
+                "<body style='margin:0;background:#000'><img src='https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg' " +
+                "style='width:100%;height:100%;object-fit:cover;opacity:.45'></body>",
+                "text/html", "utf-8", null)
+        }
+        playerFallback.visibility = View.VISIBLE
+    }
+
     private fun loadVideo(t: Tutorial?, startSeconds: Int) {
         if (!::webView.isInitialized) return
         playerTitle.text = t?.title ?: ""
+        if (::playerFallback.isInitialized) playerFallback.visibility = View.GONE
         if (t == null || t.videoId.isEmpty()) {
             webView.loadDataWithBaseURL(null,
                 "<body style='background:#000;color:#9AA8BE;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100%;margin:0'>" +
-                "<div style='text-align:center;font-size:14px'>▶<br>Sem vídeo ligado ainda.<br>Adicione um tutorial com link do YouTube.</div></body>",
+                "<div style='text-align:center;font-size:14px'>▶<br>Sem vídeo ligado ainda.<br>Pesquise no YouTube ou cole um link em ⋮ → Editar capítulos.</div></body>",
                 "text/html", "utf-8", null)
             return
         }
-        // Wrapper com iframe: permite pular de capítulo via postMessage (seekTo).
+        // IFrame API oficial: seekTo por capítulo e onError (152/150/101 = embed bloqueado).
         val html = """
             <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>html,body{margin:0;padding:0;background:#000;height:100%}iframe{width:100%;height:100%;border:0}</style>
-            </head><body>
-            <iframe id="player" src="https://www.youtube.com/embed/${t.videoId}?enablejsapi=1&rel=0&playsinline=1&start=$startSeconds"
-              allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+            <style>html,body{margin:0;padding:0;background:#000;height:100%}#player{width:100%;height:100%}</style>
+            <script src="https://www.youtube.com/iframe_api"></script>
+            </head><body><div id="player"></div>
             <script>
-            function cmd(func,args){var f=document.getElementById('player');
-              f.contentWindow.postMessage(JSON.stringify({event:'command',func:func,args:args}),'*');}
-            function seekTo(s){cmd('seekTo',[s,true]);cmd('playVideo',[]);}
+            var player;
+            function onYouTubeIframeAPIReady(){
+              player=new YT.Player('player',{videoId:'${t.videoId}',
+                playerVars:{rel:0,playsinline:1,start:$startSeconds},
+                events:{onError:function(e){Android.onPlayerError(e.data);}}});
+            }
+            function seekTo(s){if(player&&player.seekTo){player.seekTo(s,true);player.playVideo();}}
             </script></body></html>""".trimIndent()
         webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null)
     }
@@ -396,6 +686,12 @@ class MainActivity : Activity() {
         val t = current ?: return
         if (t.videoId.isEmpty()) {
             toast("Ligue um vídeo do YouTube para pular para ${TutorialLogic.formatTime(seconds)}.")
+            return
+        }
+        if (::playerFallback.isInitialized && playerFallback.visibility == View.VISIBLE) {
+            // Embed bloqueado: abre no YouTube já no tempo do capítulo.
+            startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://www.youtube.com/watch?v=${t.videoId}&t=${seconds}s")))
             return
         }
         webView.evaluateJavascript("seekTo($seconds)", null)
@@ -469,7 +765,10 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 42 && resultCode == RESULT_OK) {
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!text.isNullOrEmpty()) { questionField.setText(text); askChatbot() }
+            if (!text.isNullOrEmpty()) {
+                if (voiceForSearch) { searchField.setText(text); search(text) }
+                else { questionField.setText(text); askChatbot() }
+            }
         }
     }
 
@@ -501,8 +800,7 @@ class MainActivity : Activity() {
                 val title = titleF.text.toString().trim().ifEmpty { "Tutorial $videoId" }
                 val t = Tutorial("t-${System.currentTimeMillis()}", title, videoId, chapters)
                 tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
-                current = t; expanded.clear(); expanded += 0
-                renderContent(); loadVideo(t, 0)
+                openTutorial(t)
                 toast("Tutorial salvo com ${chapters.size} capítulo(s).")
             }
             .setNegativeButton("Cancelar", null).show()
@@ -525,14 +823,13 @@ class MainActivity : Activity() {
                 val idx = tutorials.indexOfFirst { it.id == t.id }
                 if (idx >= 0) tutorials[idx] = updated
                 TutorialStore.saveTutorials(this, tutorials)
-                current = updated; renderContent(); loadVideo(updated, 0)
+                current = updated; if (onHome) openTutorial(updated) else { renderContent(); loadVideo(updated, 0) }
             }
             .setNeutralButton("Excluir") { _, _ ->
                 tutorials.removeAll { it.id == t.id }
                 if (tutorials.isEmpty()) tutorials += TutorialLogic.sampleTutorial()
                 TutorialStore.saveTutorials(this, tutorials)
-                current = tutorials.first(); expanded.clear(); expanded += 0
-                renderContent(); loadVideo(current, 0)
+                current = null; showHome()
             }
             .setNegativeButton("Cancelar", null).show()
     }
@@ -541,8 +838,7 @@ class MainActivity : Activity() {
         val names = tutorials.map { it.title }.toTypedArray()
         AlertDialog.Builder(this).setTitle("Tutoriais salvos")
             .setItems(names) { _, which ->
-                current = tutorials[which]; expanded.clear(); expanded += 0
-                renderContent(); loadVideo(current, 0)
+                openTutorial(tutorials[which])
             }
             .setPositiveButton("＋ Adicionar") { _, _ -> showAddTutorial() }
             .setNegativeButton("Fechar", null).show()
@@ -593,6 +889,7 @@ class MainActivity : Activity() {
 
     override fun onBackPressed() {
         if (fullscreenView != null) { webView.webChromeClient?.onHideCustomView(); return }
+        if (!onHome) { showHome(); return }
         super.onBackPressed()
     }
 

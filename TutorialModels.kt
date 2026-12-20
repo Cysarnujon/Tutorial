@@ -126,11 +126,34 @@ object TutorialLogic {
         return sb.toString().trim()
     }
 
+    /**
+     * Pesquisa por texto na tela inicial: casa com tutorial salvo/exemplo
+     * pelo título e capítulos (sem acento). Null = não achou; a tela então
+     * oferece buscar no YouTube ou gerar tópicos com IA, sem inventar vídeo.
+     */
+    fun findMatchingTutorial(tutorials: List<Tutorial>, query: String): Tutorial? {
+        val q = normalize(query).trim()
+        if (q.isEmpty()) return null
+        val words = q.split(Regex("[^a-z0-9]+")).filter { it.length > 2 }
+        var best: Tutorial? = null; var bestScore = 0
+        for (t in tutorials) {
+            val hay = normalize(t.title + " " + t.chapters.joinToString(" ") { it.title })
+            var score = words.count { hay.contains(it) }
+            if (hay.contains(q)) score += 3
+            // Sinônimos dos chips da tela inicial.
+            if (q.contains("api") && hay.contains("api")) score += 2
+            if (score > bestScore) { bestScore = score; best = t }
+        }
+        return if (bestScore >= 2 || (words.size == 1 && bestScore >= 1)) best else null
+    }
+
     fun sampleTutorial(): Tutorial = Tutorial(
         id = "exemplo-node-express",
         title = "Como criar uma API REST com Node.js e Express (Passo a Passo)",
-        // Vídeo real incorporável (verificado via oEmbed) para abrir igual ao mockup.
-        videoId = "Ck6jeo-aKPU",
+        // Vídeo real amplamente incorporado (JavaScript Mastery). O anterior
+        // (Ck6jeo-aKPU) deu erro 152-4 no aparelho: incorporação bloqueada.
+        // Se algum vídeo bloquear o embed, o player mostra a capa e abre no YouTube.
+        videoId = "l8WPWK9mS5M",
         chapters = listOf(
             TutorialChapter("Instalar Node.js & Dependências", 75, listOf(
                 TutorialStep("Baixe o Node.js v20 LTS no site oficial"),

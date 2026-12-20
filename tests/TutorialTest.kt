@@ -56,6 +56,17 @@ class TutorialTest {
 
     @Test fun sampleHasRealVideo() {
         assertTrue(TutorialLogic.sampleTutorial().videoId.isNotEmpty())
+        // Vídeo que deu erro 152-4 no aparelho não volta como exemplo.
+        assertNotEquals("Ck6jeo-aKPU", TutorialLogic.sampleTutorial().videoId)
+    }
+
+    @Test fun searchMatchesSavedOrNothing() {
+        val list = listOf(TutorialLogic.sampleTutorial())
+        assertNotNull(TutorialLogic.findMatchingTutorial(list, "Como criar API"))
+        assertNotNull(TutorialLogic.findMatchingTutorial(list, "api rest express"))
+        assertNull(TutorialLogic.findMatchingTutorial(list, "Python"))
+        assertNull(TutorialLogic.findMatchingTutorial(list, "Figma"))
+        assertNull(TutorialLogic.findMatchingTutorial(list, ""))
     }
 
     @Test fun formatTimeWorks() {

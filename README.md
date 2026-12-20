@@ -6,7 +6,14 @@ responde pelo conteúdo do tutorial (e com IA opcional).
 
 ## Como funciona
 
-- **Tela principal** igual ao mockup: topo compacto "TutorialAI Chatbot"
+- **Tela inicial** igual à foto: robô azul, "O que você quer aprender
+  hoje?", chips (Como criar API, Python, Figma, React) e barra fixa
+  "Pesquisar ou colar link do YouTube...". **Resultado só depois da
+  pesquisa**: link colado abre aquele vídeo; texto que casa com tutorial
+  salvo abre ele; sem casamento, a tela oferece buscar no YouTube para
+  colar o link ou gerar tópicos com a IA ativa — sem inventar vídeo.
+  Voltar retorna à inicial.
+- **Tela de resultado**: topo compacto "TutorialAI Chatbot"
   numa linha com ícones pequenos (salvos/histórico/⋮), player YouTube
   **fixo no topo** com o título sobreposto (só tópicos/capítulos rolam),
   chips pequenos e capítulos compactos numerados com tempo. Adicionar/

@@ -39,9 +39,11 @@ object TutorialStore {
             }
             if (out.isEmpty()) mutableListOf(TutorialLogic.sampleTutorial())
             else out.map {
-                // Exemplo salvo por versão antiga sem vídeo: liga o vídeo do exemplo.
-                if (it.id == "exemplo-node-express" && it.videoId.isEmpty())
-                    TutorialLogic.sampleTutorial() else it
+                // Exemplo salvo por versão antiga: sem vídeo ou com o vídeo que
+                // deu erro 152-4 no aparelho -> troca pelo vídeo atual do exemplo.
+                if (it.id == "exemplo-node-express" &&
+                    (it.videoId.isEmpty() || it.videoId == "Ck6jeo-aKPU"))
+                    it.copy(videoId = TutorialLogic.sampleTutorial().videoId) else it
             }.toMutableList()
         } catch (e: Exception) { mutableListOf(TutorialLogic.sampleTutorial()) }
     }
@@ -138,6 +140,18 @@ object AiClient {
             append("\nPergunta: $question")
         }
         return if (provider == "nvidia") askNvidia(key, context) else askGemini(key, context)
+    }
+
+    /** Gera tópicos/passos para uma pesquisa sem vídeo. Bloqueante; fora da thread principal. */
+    fun generateChapters(provider: String, key: String, query: String): List<TutorialChapter> {
+        val prompt = "Monte um tutorial passo a passo em português sobre: $query\n" +
+            "Responda SOMENTE com 4 a 6 linhas neste formato exato, uma por capítulo:\n" +
+            "MM:SS Título do capítulo | Passo um; Passo dois \$ comando (se houver)\n" +
+            "Tempos crescentes começando em 00:00. Sem texto fora das linhas."
+        val text = if (provider == "nvidia") askNvidia(key, prompt) else askGemini(key, prompt)
+        val chapters = TutorialLogic.parseManualChapters(text)
+        if (chapters.isEmpty()) throw RuntimeException("A IA não retornou tópicos utilizáveis.")
+        return chapters
     }
 
     private fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
