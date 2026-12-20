@@ -74,34 +74,39 @@ class TutorialTest {
         // Campo vazio ou só espaços: avisa, não fica sem função.
         assertTrue(TutorialLogic.decideSearch(list, "") is SearchDecision.Empty)
         assertTrue(TutorialLogic.decideSearch(list, "   ") is SearchDecision.Empty)
-        // Link colado abre o vídeo; texto casa com o exemplo; resto é caminho honesto.
+        // Link colado abre o player; texto casa com o exemplo; resto vai direto aos vídeos.
         val video = TutorialLogic.decideSearch(list, "https://youtu.be/dQw4w9WgXcQ")
         assertTrue(video is SearchDecision.Video)
         assertEquals("dQw4w9WgXcQ", (video as SearchDecision.Video).videoId)
         assertTrue(TutorialLogic.decideSearch(list, "Como criar API") is SearchDecision.Match)
-        val none = TutorialLogic.decideSearch(list, "  Python  ")
-        assertTrue(none is SearchDecision.NoMatch)
-        assertEquals("Python", (none as SearchDecision.NoMatch).query)
+        val none = TutorialLogic.decideSearch(list, "  bom FL Studio  ")
+        assertTrue(none is SearchDecision.DirectSearch)
+        assertEquals("bom FL Studio", (none as SearchDecision.DirectSearch).query)
     }
 
     @Test fun playbackAndSearchStayInsideApp() {
-        // Busca e fallback watch são páginas da WebView interna do APK.
+        // Pesquisa sem tutorial salvo abre direto os resultados dentro do APK.
         assertEquals(
             "https://m.youtube.com/results?search_query=Python+tutorial+passo+a+passo",
             TutorialLogic.internalSearchUrl("Python"))
-        assertEquals("https://m.youtube.com/watch?v=dQw4w9WgXcQ",
-            TutorialLogic.internalWatchUrl("dQw4w9WgXcQ"))
-        assertEquals("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=75s",
-            TutorialLogic.internalWatchUrl("dQw4w9WgXcQ", 75))
-        // Tocar num resultado interno captura o ID para abrir o tutorial no app.
+        // Tocar num resultado interno captura o ID para abrir o player no app.
         assertEquals("dQw4w9WgXcQ", TutorialLogic.parseYouTubeId(
             "https://m.youtube.com/watch?v=dQw4w9WgXcQ&pp=ygUQcHl0aG9u"))
-        // Só estes erros de incorporação caem para a página watch interna.
+        // Player direto: primeiro youtube.com, depois youtube-nocookie; nunca página.
+        assertEquals("https://www.youtube.com", TutorialLogic.embedHost(0))
+        assertEquals("https://www.youtube-nocookie.com", TutorialLogic.embedHost(1))
+        assertEquals(1, TutorialLogic.nextEmbedAttempt(0, 101))
+        assertEquals(1, TutorialLogic.nextEmbedAttempt(0, 150))
+        assertEquals(1, TutorialLogic.nextEmbedAttempt(0, 152))
+        assertEquals(1, TutorialLogic.nextEmbedAttempt(0, 5))
+        // Já tentou os dois hosts (ou erro não é de incorporação): capa + aviso.
+        assertNull(TutorialLogic.nextEmbedAttempt(1, 152))
+        assertNull(TutorialLogic.nextEmbedAttempt(0, 100))
+        assertNull(TutorialLogic.nextEmbedAttempt(0, 2))
         assertTrue(TutorialLogic.isEmbedBlockedError(101))
         assertTrue(TutorialLogic.isEmbedBlockedError(150))
         assertTrue(TutorialLogic.isEmbedBlockedError(152))
         assertFalse(TutorialLogic.isEmbedBlockedError(100))
-        assertFalse(TutorialLogic.isEmbedBlockedError(2))
     }
 
     @Test fun formatTimeWorks() {

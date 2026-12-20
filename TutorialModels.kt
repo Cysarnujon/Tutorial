@@ -21,7 +21,8 @@ sealed class SearchDecision {
     object Empty : SearchDecision()
     data class Video(val videoId: String) : SearchDecision()
     data class Match(val tutorial: Tutorial) : SearchDecision()
-    data class NoMatch(val query: String) : SearchDecision()
+    /** Texto sem tutorial salvo: abre direto os vídeos dentro do app, sem cartão. */
+    data class DirectSearch(val query: String) : SearchDecision()
 }
 
 object TutorialLogic {
@@ -41,10 +42,18 @@ object TutorialLogic {
         "https://m.youtube.com/results?search_query=" +
             URLEncoder.encode("$query tutorial passo a passo", "UTF-8")
 
-    /** Página watch também dentro da WebView do APK, usada se o embed for bloqueado. */
-    fun internalWatchUrl(videoId: String, startSeconds: Int = 0): String =
-        "https://m.youtube.com/watch?v=$videoId" +
-            if (startSeconds > 0) "&t=${startSeconds}s" else ""
+    /**
+     * Host do player incorporado (player direto, nunca página do YouTube).
+     * Tentativa 0: youtube.com. Tentativa 1: youtube-nocookie.com, para o
+     * caso de o primeiro host ser recusado; dono que desligou a incorporação
+     * bloqueia os dois, e aí a tela mostra capa + "Buscar outro vídeo".
+     */
+    fun embedHost(attempt: Int): String =
+        if (attempt >= 1) "https://www.youtube-nocookie.com" else "https://www.youtube.com"
+
+    /** Próxima tentativa de player após erro, ou null se já tentou os dois hosts. */
+    fun nextEmbedAttempt(currentAttempt: Int, errorCode: Int): Int? =
+        if (currentAttempt == 0 && (isEmbedBlockedError(errorCode) || errorCode == 5)) 1 else null
 
     /** Erros do player incorporado que indicam reprodução fora do embed bloqueada pelo dono. */
     fun isEmbedBlockedError(code: Int): Boolean = code == 101 || code == 150 || code == 152
@@ -150,8 +159,8 @@ object TutorialLogic {
 
     /**
      * Pesquisa por texto na tela inicial: casa com tutorial salvo/exemplo
-     * pelo título e capítulos (sem acento). Null = não achou; a tela então
-     * oferece resultados dentro do app ou gerar tópicos com IA, sem inventar vídeo.
+     * pelo título e capítulos (sem acento). Null = não achou; a pesquisa
+     * então abre direto os vídeos dentro do app, sem cartão intermediário.
      */
     fun findMatchingTutorial(tutorials: List<Tutorial>, query: String): Tutorial? {
         val q = normalize(query).trim()
@@ -171,14 +180,14 @@ object TutorialLogic {
 
     /**
      * Um único caminho para lupa, botão enviar, Enter do teclado, chips e voz:
-     * vazio avisa, link abre o vídeo, texto casa com salvo ou cai no caminho honesto.
+     * vazio avisa, link abre o player, texto casa com salvo ou vai direto aos vídeos.
      */
     fun decideSearch(tutorials: List<Tutorial>, raw: String): SearchDecision {
         val q = raw.trim()
         if (q.isEmpty()) return SearchDecision.Empty
         parseYouTubeId(q)?.let { return SearchDecision.Video(it) }
         findMatchingTutorial(tutorials, q)?.let { return SearchDecision.Match(it) }
-        return SearchDecision.NoMatch(q)
+        return SearchDecision.DirectSearch(q)
     }
 
     fun sampleTutorial(): Tutorial = Tutorial(
@@ -186,7 +195,7 @@ object TutorialLogic {
         title = "Como criar uma API REST com Node.js e Express (Passo a Passo)",
         // Vídeo real amplamente incorporado (JavaScript Mastery). O anterior
         // (Ck6jeo-aKPU) deu erro 152-4 no aparelho: incorporação bloqueada.
-        // Se algum vídeo bloquear o embed, o player tenta a página watch dentro do APK.
+        // Se um vídeo bloquear o embed nos dois hosts, capa + Buscar outro vídeo.
         videoId = "l8WPWK9mS5M",
         chapters = listOf(
             TutorialChapter("Instalar Node.js & Dependências", 75, listOf(

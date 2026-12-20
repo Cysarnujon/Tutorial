@@ -59,10 +59,10 @@ class MainActivity : Activity() {
     private var searchResultsWebView: WebView? = null
     private var onSearchResults = false
     private var openingSearchVideoId: String? = null
-    // embed = player incorporado; watch = página do vídeo na WebView interna;
-    // blocked = nenhum dos dois tocou; none = tutorial sem vídeo.
+    // embed = player incorporado limpo; blocked = embed não permitiu tocar;
+    // none = tutorial sem vídeo. Nunca página do YouTube.
     private var playerMode = "none"
-    private var watchFallbackTried = false
+    private var embedAttempt = 0
     private var pendingSeekSeconds = 0
     private var playerLoadGeneration = 0
 
@@ -328,7 +328,7 @@ class MainActivity : Activity() {
         if (::searchField.isInitialized) search(searchField.text.toString())
     }
 
-    /** Pesquisa da tela inicial: link abre o vídeo; texto casa com salvo ou mostra o caminho honesto. */
+    /** Pesquisa da tela inicial: link/salvo abre o player; texto novo vai direto aos vídeos. */
     private fun search(raw: String) {
         when (val decision = TutorialLogic.decideSearch(tutorials, raw)) {
             is SearchDecision.Empty -> {
@@ -362,10 +362,10 @@ class MainActivity : Activity() {
                 if (::searchField.isInitialized) hideKeyboard(searchField)
                 openTutorial(decision.tutorial)
             }
-            is SearchDecision.NoMatch -> {
-                // Fecha o teclado para o cartão de resposta não ficar escondido atrás dele.
+            is SearchDecision.DirectSearch -> {
+                // Sem cartão intermediário: pesquisou, já abre os vídeos no app.
                 if (::searchField.isInitialized) hideKeyboard(searchField)
-                showNoMatch(decision.query)
+                showInternalSearch(decision.query)
             }
         }
     }
@@ -373,39 +373,6 @@ class MainActivity : Activity() {
     private fun scrollHomeToStatus() {
         if (::homeScroll.isInitialized)
             homeScroll.post { homeScroll.fullScroll(View.FOCUS_DOWN) }
-    }
-
-    private fun showNoMatch(query: String) {
-        if (!::homeStatus.isInitialized) return
-        homeStatus.removeAllViews(); homeStatus.visibility = View.VISIBLE
-        val provider = AiKeyStore.provider(this)
-        val hasKey = !AiKeyStore.loadKey(this, provider).isNullOrEmpty()
-        homeStatus.addView(label("Ainda não tenho um tutorial de “$query”.", 14f, textMain, true))
-        homeStatus.addView(label(
-            "Não vou inventar um vídeo. Escolha o caminho: ver resultados e tocar num vídeo aqui dentro do app, " +
-            if (hasKey) "ou gerar os tópicos com a IA ativa (${if (provider == "nvidia") "NVIDIA" else "Gemini"})."
-            else "ou colar sua chave Gemini/NVIDIA no ícone de pessoa, em IA do chatbot, para gerar os tópicos.",
-            12.5f, textMuted).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.2f) })
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(10) }
-        }
-        btnRow.addView(iconChip(IconKind.PLAY, "Ver vídeos no app", 12.5f) {
-            showInternalSearch(query)
-        }.apply {
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
-        })
-        if (hasKey) btnRow.addView(iconChip(IconKind.ROBOT, "Gerar tópicos com IA", 12.5f, filled = true) {
-            generateWithAi(query)
-        }.apply {
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) }
-        })
-        homeStatus.addView(btnRow)
-        scrollHomeToStatus()
     }
 
     /**
@@ -501,30 +468,6 @@ class MainActivity : Activity() {
         fetchVideoTitle(t)
     }
 
-    private fun generateWithAi(query: String) {
-        val provider = AiKeyStore.provider(this)
-        val key = AiKeyStore.loadKey(this, provider) ?: return
-        homeStatus.removeAllViews()
-        homeStatus.addView(label("Gerando tópicos de “$query” com a IA…", 13.5f, textMain))
-        Thread {
-            try {
-                val chapters = AiClient.generateChapters(provider, key, query)
-                runOnUiThread {
-                    val t = Tutorial("t-${System.currentTimeMillis()}",
-                        query.replaceFirstChar { it.uppercase() }, "", chapters)
-                    tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
-                    openTutorial(t)
-                    toast("Tópicos gerados. Cole um link do YouTube no menu de opções, em Editar, para ligar o vídeo.")
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    showNoMatch(query)
-                    toast(e.message ?: "A IA falhou ao gerar os tópicos.")
-                }
-            }
-        }.start()
-    }
-
     /** Título real do vídeo colado, via oEmbed público (sem chave). */
     private fun fetchVideoTitle(t: Tutorial) {
         Thread {
@@ -583,9 +526,6 @@ class MainActivity : Activity() {
                 @JavascriptInterface fun onPlayerError(code: Int, generation: Int) {
                     runOnUiThread { handlePlayerError(code, generation) }
                 }
-                @JavascriptInterface fun onWatchCheck(generation: Int, hasVideo: Boolean) {
-                    runOnUiThread { handleWatchCheck(generation, hasVideo) }
-                }
             }, "Android")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -593,10 +533,6 @@ class MainActivity : Activity() {
                 @Deprecated("Deprecated in Java")
                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
                     handlePlayerNavigation(null, Uri.parse(url))
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    if (playerMode == "watch") prepareWatchPage(playerLoadGeneration)
-                }
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -621,10 +557,10 @@ class MainActivity : Activity() {
         }
         playerBox.addView(playerTitle, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
-        // Capa + aviso dentro do app se nem o embed nem a página watch tocarem.
+        // Capa + aviso curto se o vídeo não permitir tocar no player incorporado.
         playerFallback = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            visibility = View.GONE; setBackgroundColor(Color.parseColor("#101A2E"))
+            visibility = View.GONE; setBackgroundColor(Color.argb(150, 0, 0, 0))
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         playerBox.addView(playerFallback, FrameLayout.LayoutParams(
@@ -740,7 +676,7 @@ class MainActivity : Activity() {
     private fun renderContent() {
         content.removeAllViews()
         val t = current
-        playerTitle.text = if (playerMode == "watch") "" else t?.title ?: ""
+        playerTitle.text = t?.title ?: ""
         if (t == null) {
             content.addView(label("Nenhum tutorial ainda. Volte e pesquise um tema ou cole um link.", 13f, textMuted))
             return
@@ -833,88 +769,22 @@ class MainActivity : Activity() {
     private fun handlePlayerError(code: Int, generation: Int) {
         if (generation != playerLoadGeneration || onHome || onSearchResults) return
         val t = current ?: return
-        // Incorporação bloqueada: tenta a página watch dentro da própria WebView.
-        if ((TutorialLogic.isEmbedBlockedError(code) || code == 5) && !watchFallbackTried &&
-            t.videoId.isNotEmpty()) {
-            loadWatchPage(t, pendingSeekSeconds)
+        // Player direto sempre: se o embed do youtube.com for bloqueado, tenta
+        // uma vez o host youtube-nocookie. Se também bloquear, capa + aviso.
+        val next = TutorialLogic.nextEmbedAttempt(embedAttempt, code)
+        if (next != null && t.videoId.isNotEmpty()) {
+            loadVideo(t, pendingSeekSeconds, next)
             return
         }
         showPlayerFallback(code)
     }
 
-    private fun handleWatchCheck(generation: Int, hasVideo: Boolean) {
-        if (generation != playerLoadGeneration || playerMode != "watch") return
-        if (!hasVideo) showPlayerFallback(152)
-    }
-
-    /** Nenhuma navegação do player sai do APK. */
+    /** Nenhuma navegação do player sai do APK nem vira página do YouTube. */
     private fun handlePlayerNavigation(request: WebResourceRequest?, uri: Uri = request!!.url): Boolean {
         if (request != null && !request.isForMainFrame) return false
-        val url = uri.toString()
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") {
-            toast("O vídeo fica dentro do app.")
-            return true
-        }
-        if (playerMode == "watch") {
-            val tappedId = TutorialLogic.parseYouTubeId(url)
-            if (tappedId != null && (url.contains("/watch") || url.contains("/shorts/") ||
-                    url.contains("/live/") || url.contains("youtu.be/"))) {
-                if (tappedId == current?.videoId) return false
-                // Vídeo relacionado tocado na página interna vira tutorial aqui dentro.
-                webView.post { openSearchResult(tappedId) }
-                return true
-            }
-            if (isAllowedInternalHost(uri)) return false
-            toast("O vídeo fica dentro do app.")
-            return true
-        }
-        // Embed: link dentro do player (logo/título) não troca a página nem sai do app.
+        // Link dentro do embed (logo/título) não troca a página nem sai do app.
         toast("O vídeo fica dentro do app.")
         return true
-    }
-
-    /** Na página watch interna: leva ao tempo do capítulo e confirma se há vídeo tocável. */
-    private fun prepareWatchPage(generation: Int) {
-        if (!::webView.isInitialized) return
-        val seconds = pendingSeekSeconds
-        webView.evaluateJavascript(
-            """
-            (function(){
-              var tries=0;
-              function attempt(){
-                var v=document.querySelector('video');
-                var text=(document.body&&document.body.innerText||'').toLowerCase();
-                var unavailable=text.indexOf('video unavailable')>=0 ||
-                  text.indexOf('vídeo indisponível')>=0 ||
-                  text.indexOf('este vídeo não está disponível')>=0;
-                if(v && !unavailable){
-                  try{
-                    if($seconds>0 && Math.abs(v.currentTime-$seconds)>2) v.currentTime=$seconds;
-                    var p=v.play(); if(p&&p.catch) p.catch(function(){});
-                  }catch(e){}
-                  Android.onWatchCheck($generation,true);
-                  return;
-                }
-                tries++;
-                if(tries<16) setTimeout(attempt,500);
-                else Android.onWatchCheck($generation,false);
-              }
-              attempt();
-            })();
-            """.trimIndent(), null)
-    }
-
-    private fun loadWatchPage(t: Tutorial, startSeconds: Int) {
-        if (!::webView.isInitialized || t.videoId.isEmpty()) return
-        watchFallbackTried = true
-        playerMode = "watch"
-        pendingSeekSeconds = startSeconds.coerceAtLeast(0)
-        playerLoadGeneration++
-        if (::playerFallback.isInitialized) playerFallback.visibility = View.GONE
-        // A página interna já mostra o título; não cobrir os controles dela.
-        playerTitle.text = ""
-        webView.loadUrl(TutorialLogic.internalWatchUrl(t.videoId, pendingSeekSeconds))
     }
 
     private fun showPlayerFallback(code: Int) {
@@ -925,8 +795,7 @@ class MainActivity : Activity() {
         playerFallback.removeAllViews()
         playerFallback.addView(icon(IconKind.PLAY, 40, Color.WHITE))
         playerFallback.addView(label(
-            "Este vídeo não tocou dentro do app (erro $code).\n" +
-            "O dono pode ter bloqueado a reprodução incorporada. Pesquise outro vídeo aqui no app.",
+            "Este vídeo não permite tocar no player do app.",
             13f, textMain).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.15f)
             })
@@ -936,17 +805,11 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(10) }
         }
-        actions.addView(smallButton("Tentar de novo", 12.5f) {
-            loadVideo(t, pendingSeekSeconds)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
-        })
         actions.addView(smallButton("Buscar outro vídeo", 12.5f, selected = true) {
             showInternalSearch(t.title)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginStart = dp(8) }
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
         })
         playerFallback.addView(actions)
         // Capa do vídeo atrás do aviso.
@@ -959,11 +822,11 @@ class MainActivity : Activity() {
         playerFallback.visibility = View.VISIBLE
     }
 
-    private fun loadVideo(t: Tutorial?, startSeconds: Int) {
+    private fun loadVideo(t: Tutorial?, startSeconds: Int, attempt: Int = 0) {
         if (!::webView.isInitialized) return
         playerTitle.text = t?.title ?: ""
         pendingSeekSeconds = startSeconds.coerceAtLeast(0)
-        watchFallbackTried = false
+        embedAttempt = attempt
         playerLoadGeneration++
         val generation = playerLoadGeneration
         if (::playerFallback.isInitialized) playerFallback.visibility = View.GONE
@@ -976,8 +839,9 @@ class MainActivity : Activity() {
             return
         }
         playerMode = "embed"
-        // IFrame API oficial: seekTo por capítulo e onError (152/150/101 = embed bloqueado,
-        // que cai para a página watch dentro do APK em handlePlayerError).
+        // Player direto e limpo (IFrame API): seekTo por capítulo e onError.
+        // Tentativa 0 = youtube.com; se bloquear, tentativa 1 = youtube-nocookie.
+        val host = TutorialLogic.embedHost(attempt)
         val html = """
             <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
             <style>html,body{margin:0;padding:0;background:#000;height:100%}#player{width:100%;height:100%}</style>
@@ -986,7 +850,7 @@ class MainActivity : Activity() {
             <script>
             var player; var pendingSeek=$pendingSeekSeconds;
             function onYouTubeIframeAPIReady(){
-              player=new YT.Player('player',{videoId:'${t.videoId}',
+              player=new YT.Player('player',{videoId:'${t.videoId}',host:'$host',
                 playerVars:{rel:0,playsinline:1,start:$pendingSeekSeconds},
                 events:{
                   onReady:function(e){if(pendingSeek>0){e.target.seekTo(pendingSeek,true);}},
@@ -998,7 +862,7 @@ class MainActivity : Activity() {
               if(player&&player.seekTo){player.seekTo(s,true);player.playVideo();}
             }
             </script></body></html>""".trimIndent()
-        webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null)
+        webView.loadDataWithBaseURL(host, html, "text/html", "utf-8", null)
     }
 
     private fun seekTo(seconds: Int) {
@@ -1008,26 +872,10 @@ class MainActivity : Activity() {
             return
         }
         pendingSeekSeconds = seconds.coerceAtLeast(0)
-        when (playerMode) {
-            "watch" -> webView.evaluateJavascript(
-                """
-                (function(){
-                  var v=document.querySelector('video');
-                  if(!v) return false;
-                  v.currentTime=$pendingSeekSeconds;
-                  var p=v.play(); if(p&&p.catch) p.catch(function(){});
-                  return true;
-                })();
-                """.trimIndent()
-            ) { result ->
-                // Se a página ainda não tem o elemento de vídeo, recarrega a
-                // própria página interna já no tempo do capítulo.
-                if (result != "true" && playerMode == "watch" && current?.id == t.id)
-                    loadWatchPage(t, pendingSeekSeconds)
-            }
-            "blocked" -> toast(
-                "Este vídeo não tocou dentro do app. Use Buscar outro vídeo para trocar sem sair daqui.")
-            else -> webView.evaluateJavascript("seekTo($pendingSeekSeconds)", null)
+        if (playerMode == "blocked") {
+            toast("Este vídeo não permite tocar no player do app. Use Buscar outro vídeo.")
+        } else {
+            webView.evaluateJavascript("seekTo($pendingSeekSeconds)", null)
         }
     }
 
