@@ -43,7 +43,6 @@ class MainActivity : Activity() {
     private lateinit var done: MutableSet<String>
     private val expanded = mutableSetOf<Int>()
     private lateinit var webView: WebView
-    private lateinit var playerTitle: TextView
     private lateinit var playerFallback: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var chatBox: LinearLayout
@@ -130,7 +129,7 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
-    private fun rootLayout(): LinearLayout {
+    private fun rootLayout(edgeToEdgeHorizontal: Boolean = false): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(bg)
         }
@@ -138,11 +137,20 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                // Na tela do vídeo, o player encosta nas laterais da tela;
+                // topo, tópicos e chatbot mantêm suas próprias margens.
+                v.setPadding(
+                    if (edgeToEdgeHorizontal) 0 else bars.left,
+                    bars.top,
+                    if (edgeToEdgeHorizontal) 0 else bars.right,
+                    bars.bottom)
             } else {
                 @Suppress("DEPRECATION")
-                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                v.setPadding(
+                    if (edgeToEdgeHorizontal) 0 else insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    if (edgeToEdgeHorizontal) 0 else insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom)
             }
             WindowInsets.CONSUMED
         }
@@ -506,22 +514,38 @@ class MainActivity : Activity() {
         openingSearchVideoId = null
         searchResultsWebView?.destroy()
         searchResultsWebView = null
-        val root = rootLayout()
+        val root = rootLayout(edgeToEdgeHorizontal = true)
         root.addView(topBar(home = false))
 
-        // Player FIXO no topo (não rola junto): só tópicos/capítulos rolam.
+        // Player FIXO no topo (não rola junto), grande e encostado nas
+        // laterais como no YouTube: 100% da largura, altura 16:9 e
+        // cantos retos, sem margem nem bordinha.
         val playerBox = FrameLayout(this).apply {
-            background = rounded(Color.BLACK, 10)
-            clipToOutline = true
+            setBackgroundColor(Color.BLACK)
+            setPadding(0, 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, playerHeight())
-                .apply { marginStart = dp(14); marginEnd = dp(14) }
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                playerHeightForWidth(resources.displayMetrics.widthPixels))
+            addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
+                val width = right - left
+                // Ao girar/redimensionar, mantém exatamente largura x 9/16.
+                if (width > 0 && width != oldRight - oldLeft) {
+                    val targetHeight = playerHeightForWidth(width)
+                    val params = view.layoutParams
+                    if (params.height != targetHeight) {
+                        params.height = targetHeight
+                        view.layoutParams = params
+                    }
+                }
+            }
         }
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.domStorageEnabled = true
             setBackgroundColor(Color.BLACK)
+            setPadding(0, 0, 0, 0)
+            overScrollMode = View.OVER_SCROLL_NEVER
             addJavascriptInterface(object {
                 @JavascriptInterface fun onPlayerError(code: Int, generation: Int) {
                     runOnUiThread { handlePlayerError(code, generation) }
@@ -548,15 +572,8 @@ class MainActivity : Activity() {
         }
         playerBox.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        // Título do vídeo sobreposto, como no mockup (sem bloquear o player).
-        playerTitle = label("", 13f, Color.WHITE, true).apply {
-            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setShadowLayer(4f, 0f, 1f, Color.BLACK)
-            isClickable = false; isFocusable = false
-        }
-        playerBox.addView(playerTitle, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        // Sem título nosso sobre o player: o próprio embed já mostra
+        // título/canal, então nada fica duplicado por cima do vídeo.
         // Capa + aviso curto se o vídeo não permitir tocar no player incorporado.
         playerFallback = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -648,12 +665,8 @@ class MainActivity : Activity() {
         loadVideo(current, 0)
     }
 
-    private fun playerHeight(): Int {
-        val w = resources.displayMetrics.widthPixels - dp(28)
-        val h16x9 = w * 9 / 16
-        val cap = (resources.displayMetrics.heightPixels * 0.42).toInt()
-        return minOf(h16x9, cap)
-    }
+    /** Altura do player proporcional à largura total: 16:9, sem teto. */
+    private fun playerHeightForWidth(width: Int): Int = width * 9 / 16
 
     private fun showMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
@@ -676,7 +689,6 @@ class MainActivity : Activity() {
     private fun renderContent() {
         content.removeAllViews()
         val t = current
-        playerTitle.text = t?.title ?: ""
         if (t == null) {
             content.addView(label("Nenhum tutorial ainda. Volte e pesquise um tema ou cole um link.", 13f, textMuted))
             return
@@ -815,8 +827,8 @@ class MainActivity : Activity() {
         // Capa do vídeo atrás do aviso.
         if (t.videoId.isNotEmpty()) {
             webView.loadDataWithBaseURL(null,
-                "<body style='margin:0;background:#000'><img src='https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg' " +
-                "style='width:100%;height:100%;object-fit:cover;opacity:.45'></body>",
+                "<body style='margin:0;padding:0;background:#000;overflow:hidden'><img src='https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg' " +
+                "style='width:100%;height:100%;display:block;object-fit:cover;opacity:.45'></body>",
                 "text/html", "utf-8", null)
         }
         playerFallback.visibility = View.VISIBLE
@@ -824,7 +836,6 @@ class MainActivity : Activity() {
 
     private fun loadVideo(t: Tutorial?, startSeconds: Int, attempt: Int = 0) {
         if (!::webView.isInitialized) return
-        playerTitle.text = t?.title ?: ""
         pendingSeekSeconds = startSeconds.coerceAtLeast(0)
         embedAttempt = attempt
         playerLoadGeneration++
@@ -844,13 +855,13 @@ class MainActivity : Activity() {
         val host = TutorialLogic.embedHost(attempt)
         val html = """
             <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>html,body{margin:0;padding:0;background:#000;height:100%}#player{width:100%;height:100%}</style>
+            <style>html,body{margin:0;padding:0;background:#000;width:100%;height:100%;overflow:hidden}#player,iframe{width:100%!important;height:100%!important;display:block;border:0}</style>
             <script src="https://www.youtube.com/iframe_api"></script>
             </head><body><div id="player"></div>
             <script>
             var player; var pendingSeek=$pendingSeekSeconds;
             function onYouTubeIframeAPIReady(){
-              player=new YT.Player('player',{videoId:'${t.videoId}',host:'$host',
+              player=new YT.Player('player',{width:'100%',height:'100%',videoId:'${t.videoId}',host:'$host',
                 playerVars:{rel:0,playsinline:1,start:$pendingSeekSeconds},
                 events:{
                   onReady:function(e){if(pendingSeek>0){e.target.seekTo(pendingSeek,true);}},
