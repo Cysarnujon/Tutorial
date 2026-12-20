@@ -10,8 +10,9 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   hoje?", chips (Como criar API, Python, Figma, React) e barra fixa
   "Pesquisar ou colar link do YouTube...". **Resultado só depois da
   pesquisa**: link colado abre aquele vídeo; texto que casa com tutorial
-  salvo abre ele; sem casamento, a tela oferece buscar no YouTube para
-  colar o link ou gerar tópicos com a IA ativa — sem inventar vídeo.
+  salvo abre ele; sem casamento, a tela oferece resultados de vídeos
+  **dentro do app** (tocar num vídeo abre o tutorial aqui) ou gerar
+  tópicos com a IA ativa — sem inventar vídeo e sem abrir link externo.
   Voltar retorna à inicial.
 - **Tela de resultado**: topo compacto "TutorialAI Chatbot"
   numa linha com ícones pequenos (salvos/histórico/menu de opções), player YouTube
@@ -37,8 +38,12 @@ responde pelo conteúdo do tutorial (e com IA opcional).
 
 ## Limites honestos
 
-- O player é o embed oficial do YouTube: vídeo com incorporação desativada
-  pelo dono não toca embutido (use "Abrir no YouTube").
+- Vídeo sempre dentro do APK: o player usa o embed oficial e, se o dono
+  bloqueou a incorporação (erros 101/150/152), tenta a página do vídeo
+  numa WebView interna, com os capítulos pulando o tempo nos dois modos.
+  Se nem assim tocar (ex.: vídeo privado/removido ou bloqueio da página),
+  aparece a capa com aviso honesto e opção de buscar outro vídeo no app —
+  nenhum caminho abre o app/site externo.
 - Capítulos automáticos dependem da descrição ter os tempos; sem isso,
   cadastre manualmente. Não há transcrição automática do áudio.
 - Sem chave de IA, o chatbot só sabe o que está nos capítulos/passos.

@@ -69,6 +69,41 @@ class TutorialTest {
         assertNull(TutorialLogic.findMatchingTutorial(list, ""))
     }
 
+    @Test fun searchButtonDecision() {
+        val list = listOf(TutorialLogic.sampleTutorial())
+        // Campo vazio ou só espaços: avisa, não fica sem função.
+        assertTrue(TutorialLogic.decideSearch(list, "") is SearchDecision.Empty)
+        assertTrue(TutorialLogic.decideSearch(list, "   ") is SearchDecision.Empty)
+        // Link colado abre o vídeo; texto casa com o exemplo; resto é caminho honesto.
+        val video = TutorialLogic.decideSearch(list, "https://youtu.be/dQw4w9WgXcQ")
+        assertTrue(video is SearchDecision.Video)
+        assertEquals("dQw4w9WgXcQ", (video as SearchDecision.Video).videoId)
+        assertTrue(TutorialLogic.decideSearch(list, "Como criar API") is SearchDecision.Match)
+        val none = TutorialLogic.decideSearch(list, "  Python  ")
+        assertTrue(none is SearchDecision.NoMatch)
+        assertEquals("Python", (none as SearchDecision.NoMatch).query)
+    }
+
+    @Test fun playbackAndSearchStayInsideApp() {
+        // Busca e fallback watch são páginas da WebView interna do APK.
+        assertEquals(
+            "https://m.youtube.com/results?search_query=Python+tutorial+passo+a+passo",
+            TutorialLogic.internalSearchUrl("Python"))
+        assertEquals("https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+            TutorialLogic.internalWatchUrl("dQw4w9WgXcQ"))
+        assertEquals("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=75s",
+            TutorialLogic.internalWatchUrl("dQw4w9WgXcQ", 75))
+        // Tocar num resultado interno captura o ID para abrir o tutorial no app.
+        assertEquals("dQw4w9WgXcQ", TutorialLogic.parseYouTubeId(
+            "https://m.youtube.com/watch?v=dQw4w9WgXcQ&pp=ygUQcHl0aG9u"))
+        // Só estes erros de incorporação caem para a página watch interna.
+        assertTrue(TutorialLogic.isEmbedBlockedError(101))
+        assertTrue(TutorialLogic.isEmbedBlockedError(150))
+        assertTrue(TutorialLogic.isEmbedBlockedError(152))
+        assertFalse(TutorialLogic.isEmbedBlockedError(100))
+        assertFalse(TutorialLogic.isEmbedBlockedError(2))
+    }
+
     @Test fun formatTimeWorks() {
         assertEquals("01:15", TutorialLogic.formatTime(75))
         assertEquals("12:40", TutorialLogic.formatTime(760))

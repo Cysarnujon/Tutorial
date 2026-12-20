@@ -1,5 +1,6 @@
 package com.nexus.tutorial
 
+import java.net.URLEncoder
 import java.text.Normalizer
 
 data class TutorialStep(val text: String, val command: String? = null)
@@ -15,6 +16,14 @@ data class Tutorial(
     val chapters: List<TutorialChapter>
 )
 
+/** Decisão da pesquisa da tela inicial, testável sem Android. */
+sealed class SearchDecision {
+    object Empty : SearchDecision()
+    data class Video(val videoId: String) : SearchDecision()
+    data class Match(val tutorial: Tutorial) : SearchDecision()
+    data class NoMatch(val query: String) : SearchDecision()
+}
+
 object TutorialLogic {
     fun parseYouTubeId(input: String): String? {
         val s = input.trim()
@@ -26,6 +35,19 @@ object TutorialLogic {
         for (p in patterns) p.find(s)?.let { return it.groupValues[1] }
         return null
     }
+
+    /** Resultados carregados na WebView interna; nenhum caminho abre o app/site fora do APK. */
+    fun internalSearchUrl(query: String): String =
+        "https://m.youtube.com/results?search_query=" +
+            URLEncoder.encode("$query tutorial passo a passo", "UTF-8")
+
+    /** Página watch também dentro da WebView do APK, usada se o embed for bloqueado. */
+    fun internalWatchUrl(videoId: String, startSeconds: Int = 0): String =
+        "https://m.youtube.com/watch?v=$videoId" +
+            if (startSeconds > 0) "&t=${startSeconds}s" else ""
+
+    /** Erros do player incorporado que indicam reprodução fora do embed bloqueada pelo dono. */
+    fun isEmbedBlockedError(code: Int): Boolean = code == 101 || code == 150 || code == 152
 
     fun formatTime(totalSeconds: Int): String {
         val s = totalSeconds.coerceAtLeast(0)
@@ -129,7 +151,7 @@ object TutorialLogic {
     /**
      * Pesquisa por texto na tela inicial: casa com tutorial salvo/exemplo
      * pelo título e capítulos (sem acento). Null = não achou; a tela então
-     * oferece buscar no YouTube ou gerar tópicos com IA, sem inventar vídeo.
+     * oferece resultados dentro do app ou gerar tópicos com IA, sem inventar vídeo.
      */
     fun findMatchingTutorial(tutorials: List<Tutorial>, query: String): Tutorial? {
         val q = normalize(query).trim()
@@ -147,12 +169,24 @@ object TutorialLogic {
         return if (bestScore >= 2 || (words.size == 1 && bestScore >= 1)) best else null
     }
 
+    /**
+     * Um único caminho para lupa, botão enviar, Enter do teclado, chips e voz:
+     * vazio avisa, link abre o vídeo, texto casa com salvo ou cai no caminho honesto.
+     */
+    fun decideSearch(tutorials: List<Tutorial>, raw: String): SearchDecision {
+        val q = raw.trim()
+        if (q.isEmpty()) return SearchDecision.Empty
+        parseYouTubeId(q)?.let { return SearchDecision.Video(it) }
+        findMatchingTutorial(tutorials, q)?.let { return SearchDecision.Match(it) }
+        return SearchDecision.NoMatch(q)
+    }
+
     fun sampleTutorial(): Tutorial = Tutorial(
         id = "exemplo-node-express",
         title = "Como criar uma API REST com Node.js e Express (Passo a Passo)",
         // Vídeo real amplamente incorporado (JavaScript Mastery). O anterior
         // (Ck6jeo-aKPU) deu erro 152-4 no aparelho: incorporação bloqueada.
-        // Se algum vídeo bloquear o embed, o player mostra a capa e abre no YouTube.
+        // Se algum vídeo bloquear o embed, o player tenta a página watch dentro do APK.
         videoId = "l8WPWK9mS5M",
         chapters = listOf(
             TutorialChapter("Instalar Node.js & Dependências", 75, listOf(

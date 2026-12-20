@@ -15,12 +15,15 @@ import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.*
@@ -52,6 +55,16 @@ class MainActivity : Activity() {
     private var voiceForSearch = false
     private lateinit var searchField: EditText
     private lateinit var homeStatus: LinearLayout
+    private lateinit var homeScroll: ScrollView
+    private var searchResultsWebView: WebView? = null
+    private var onSearchResults = false
+    private var openingSearchVideoId: String? = null
+    // embed = player incorporado; watch = página do vídeo na WebView interna;
+    // blocked = nenhum dos dois tocou; none = tutorial sem vídeo.
+    private var playerMode = "none"
+    private var watchFallbackTried = false
+    private var pendingSeekSeconds = 0
+    private var playerLoadGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,13 +103,16 @@ class MainActivity : Activity() {
         IconView(this, kind, tint).apply {
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         }
-    private fun iconButton(kind: IconKind, desc: String, boxed: Boolean = true, onClick: () -> Unit) =
+    private fun iconButton(kind: IconKind, desc: String, boxed: Boolean = true,
+                           touchDp: Int = 36, iconDp: Int = 21, onClick: () -> Unit) =
         FrameLayout(this).apply {
             contentDescription = desc; isClickable = true; isFocusable = true
             background = if (boxed) rounded(card, 10, stroke) else null
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(dp(touchDp), dp(touchDp)).apply { marginStart = dp(4) }
             addView(IconView(this@MainActivity, kind).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER)
+                // O desenho não rouba o toque: quem recebe o clique é o botão.
+                isClickable = false; isFocusable = false
+                layoutParams = FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER)
             })
             setOnClickListener { onClick() }
         }
@@ -174,6 +190,12 @@ class MainActivity : Activity() {
     /** Tela inicial igual à foto: resultado só aparece depois da pesquisa. */
     private fun showHome() {
         onHome = true
+        onSearchResults = false
+        openingSearchVideoId = null
+        playerLoadGeneration++
+        playerMode = "none"
+        searchResultsWebView?.destroy()
+        searchResultsWebView = null
         if (::webView.isInitialized) webView.loadUrl("about:blank")
         val root = rootLayout()
         root.addView(topBar(home = true))
@@ -223,11 +245,11 @@ class MainActivity : Activity() {
                 .apply { topMargin = dp(20) }
         }
         center.addView(homeStatus)
-        val scroll = ScrollView(this).apply {
+        homeScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false; isFillViewport = true
         }
-        scroll.addView(center)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        homeScroll.addView(center)
+        root.addView(homeScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Embaixo fixo: pesquisar ou colar link, acima dos botões do Android.
         val bottom = LinearLayout(this).apply {
@@ -236,63 +258,121 @@ class MainActivity : Activity() {
         }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(card, 24, accent); setPadding(dp(13), 0, dp(3), 0)
+            background = rounded(card, 24, accent); setPadding(dp(6), 0, dp(3), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
         }
-        row.addView(icon(IconKind.SEARCH, 18, textMuted))
+        // A lupa é botão de verdade (antes era só desenho, sem clique).
+        row.addView(iconButton(IconKind.SEARCH, "Pesquisar", boxed = false,
+            touchDp = 40, iconDp = 19) { submitSearch() }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT)
+        })
         searchField = EditText(this).apply {
             hint = "Pesquisar ou colar link do YouTube..."
             setHintTextColor(textMuted); setTextColor(textMain); textSize = 13f
             includeFontPadding = false; background = null
             setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setPadding(dp(8), 0, dp(4), 0)
+            setPadding(dp(2), 0, dp(4), 0)
             setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_SEND) {
-                    search(text.toString()); true
+                if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                    actionId == EditorInfo.IME_ACTION_SEND ||
+                    actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_DONE) {
+                    submitSearch(); true
+                } else false
+            }
+            setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
+                    submitSearch(); true
                 } else false
             }
         }
         row.addView(searchField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        row.addView(iconButton(IconKind.MIC, "Pesquisar por voz", boxed = false) {
+        row.addView(iconButton(IconKind.MIC, "Pesquisar por voz", boxed = false,
+            touchDp = 44) {
             voiceForSearch = true; startVoice()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT)
+                .apply { marginStart = dp(2) }
         })
-        row.addView(sendButton("Pesquisar") { search(searchField.text.toString()) })
+        row.addView(sendButton("Pesquisar") { submitSearch() })
         bottom.addView(row)
         root.addView(bottom)
         setContentView(root)
         root.requestApplyInsets()
     }
 
-    private fun sendButton(desc: String, onClick: () -> Unit) = FrameLayout(this).apply {
+    private fun sendButton(desc: String, sizeDp: Int = 42, onClick: () -> Unit) = FrameLayout(this).apply {
         contentDescription = desc; isClickable = true; isFocusable = true
-        background = rounded(accent, 19)
-        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(2) }
+        background = rounded(accent, sizeDp / 2)
+        // Área de toque confortável, quase a altura toda da barra.
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply { marginStart = dp(2) }
         addView(IconView(this@MainActivity, IconKind.SEND, Color.WHITE).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+            isClickable = false; isFocusable = false
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
         })
         setOnClickListener { onClick() }
     }
 
+    private fun hideKeyboard(view: View) {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+    private fun showKeyboard(field: EditText) {
+        field.requestFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    /** Lupa, botão enviar e Enter passam todos por aqui. */
+    private fun submitSearch() {
+        if (::searchField.isInitialized) search(searchField.text.toString())
+    }
+
     /** Pesquisa da tela inicial: link abre o vídeo; texto casa com salvo ou mostra o caminho honesto. */
     private fun search(raw: String) {
-        val q = raw.trim()
-        if (q.isEmpty()) { toast("Pesquise um tema ou cole um link do YouTube."); return }
-        val videoId = TutorialLogic.parseYouTubeId(q)
-        if (videoId != null) {
-            val existing = tutorials.firstOrNull { it.videoId == videoId }
-            if (existing != null) { openTutorial(existing); return }
-            val t = Tutorial("t-${System.currentTimeMillis()}",
-                "Tutorial do YouTube", videoId,
-                listOf(TutorialChapter("Início", 0, listOf(
-                    TutorialStep("Assista ao vídeo e edite os capítulos no menu de opções, em Editar capítulos")))))
-            tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
-            openTutorial(t)
-            fetchVideoTitle(t)
-            return
+        when (val decision = TutorialLogic.decideSearch(tutorials, raw)) {
+            is SearchDecision.Empty -> {
+                // Aviso claro na tela (não só toast) e teclado aberto no campo.
+                toast("Digite o que quer aprender ou cole um link")
+                if (onHome && ::homeStatus.isInitialized) {
+                    homeStatus.removeAllViews(); homeStatus.visibility = View.VISIBLE
+                    homeStatus.addView(label("Digite o que quer aprender ou cole um link",
+                        14f, textMain, true))
+                    homeStatus.addView(label(
+                        "Exemplo: “Python”, “Como criar API” ou o link de um vídeo do YouTube.",
+                        12.5f, textMuted).apply { setPadding(0, dp(6), 0, 0) })
+                    scrollHomeToStatus()
+                }
+                if (::searchField.isInitialized) showKeyboard(searchField)
+            }
+            is SearchDecision.Video -> {
+                if (::searchField.isInitialized) hideKeyboard(searchField)
+                val videoId = decision.videoId
+                val existing = tutorials.firstOrNull { it.videoId == videoId }
+                if (existing != null) { openTutorial(existing); return }
+                val t = Tutorial("t-${System.currentTimeMillis()}",
+                    "Tutorial do YouTube", videoId,
+                    listOf(TutorialChapter("Início", 0, listOf(
+                        TutorialStep("Assista ao vídeo e edite os capítulos no menu de opções, em Editar capítulos")))))
+                tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
+                openTutorial(t)
+                fetchVideoTitle(t)
+            }
+            is SearchDecision.Match -> {
+                if (::searchField.isInitialized) hideKeyboard(searchField)
+                openTutorial(decision.tutorial)
+            }
+            is SearchDecision.NoMatch -> {
+                // Fecha o teclado para o cartão de resposta não ficar escondido atrás dele.
+                if (::searchField.isInitialized) hideKeyboard(searchField)
+                showNoMatch(decision.query)
+            }
         }
-        val match = TutorialLogic.findMatchingTutorial(tutorials, q)
-        if (match != null) { openTutorial(match); return }
-        showNoMatch(q)
+    }
+
+    private fun scrollHomeToStatus() {
+        if (::homeScroll.isInitialized)
+            homeScroll.post { homeScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun showNoMatch(query: String) {
@@ -302,7 +382,7 @@ class MainActivity : Activity() {
         val hasKey = !AiKeyStore.loadKey(this, provider).isNullOrEmpty()
         homeStatus.addView(label("Ainda não tenho um tutorial de “$query”.", 14f, textMain, true))
         homeStatus.addView(label(
-            "Não vou inventar um vídeo. Escolha o caminho: buscar no YouTube e colar o link aqui, " +
+            "Não vou inventar um vídeo. Escolha o caminho: ver resultados e tocar num vídeo aqui dentro do app, " +
             if (hasKey) "ou gerar os tópicos com a IA ativa (${if (provider == "nvidia") "NVIDIA" else "Gemini"})."
             else "ou colar sua chave Gemini/NVIDIA no ícone de pessoa, em IA do chatbot, para gerar os tópicos.",
             12.5f, textMuted).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.2f) })
@@ -312,11 +392,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(10) }
         }
-        btnRow.addView(iconChip(IconKind.PLAY, "Buscar no YouTube", 12.5f) {
-            val url = "https://www.youtube.com/results?search_query=" +
-                Uri.encode("$query tutorial passo a passo")
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            toast("Escolha o vídeo, copie o link e cole aqui na barra de pesquisa.")
+        btnRow.addView(iconChip(IconKind.PLAY, "Ver vídeos no app", 12.5f) {
+            showInternalSearch(query)
         }.apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
@@ -328,6 +405,100 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(8) }
         })
         homeStatus.addView(btnRow)
+        scrollHomeToStatus()
+    }
+
+    /**
+     * Resultados dentro do APK, sem chave: a página de busca roda numa WebView
+     * interna e tocar num vídeo é interceptado para abrir o tutorial aqui.
+     * Nenhuma navegação sai para o app/site externo.
+     */
+    private fun showInternalSearch(query: String) {
+        onHome = false
+        onSearchResults = true
+        openingSearchVideoId = null
+        playerLoadGeneration++
+        playerMode = "none"
+        if (::webView.isInitialized) webView.loadUrl("about:blank")
+        val root = rootLayout()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(14), dp(4))
+        }
+        header.addView(iconButton(IconKind.BACK, "Voltar para a tela inicial", boxed = false) { showHome() }
+            .apply { (layoutParams as LinearLayout.LayoutParams).marginStart = 0 })
+        header.addView(oneLine(label("Vídeos de “$query”", 16f, textMain, true)),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
+        root.addView(label("Toque num vídeo para abrir o tutorial aqui dentro do app.",
+            12.5f, textMuted).apply { setPadding(dp(14), 0, dp(14), dp(8)) })
+        val results = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            setBackgroundColor(bg)
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    handleInternalSearchNavigation(request.url)
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                    handleInternalSearchNavigation(Uri.parse(url))
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    // A busca é uma página única: tocar no vídeo pode trocar a URL
+                    // sem passar pelo shouldOverrideUrlLoading.
+                    captureSearchVideo(url)
+                }
+            }
+        }
+        searchResultsWebView = results
+        root.addView(results, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        root.requestApplyInsets()
+        results.loadUrl(TutorialLogic.internalSearchUrl(query))
+    }
+
+    private fun isAllowedInternalHost(uri: Uri): Boolean {
+        val host = uri.host?.lowercase() ?: return false
+        return host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtu.be" || host == "accounts.google.com" ||
+            host == "consent.google.com"
+    }
+
+    private fun captureSearchVideo(url: String): Boolean {
+        val videoId = TutorialLogic.parseYouTubeId(url) ?: return false
+        if (!url.contains("/watch") && !url.contains("/shorts/") &&
+            !url.contains("/live/") && !url.contains("youtu.be/")) return false
+        if (openingSearchVideoId == videoId) return true
+        openingSearchVideoId = videoId
+        // Posta para não destruir a WebView no meio do callback de navegação.
+        val target = searchResultsWebView
+        if (target != null) target.post { openSearchResult(videoId) }
+        else runOnUiThread { openSearchResult(videoId) }
+        return true
+    }
+
+    private fun handleInternalSearchNavigation(uri: Uri): Boolean {
+        if (captureSearchVideo(uri.toString())) return true
+        val scheme = uri.scheme?.lowercase()
+        if ((scheme == "http" || scheme == "https") && isAllowedInternalHost(uri)) return false
+        // intent://, market://, vnd.youtube:// e qualquer outro destino ficam bloqueados.
+        toast("Tudo fica dentro do app. Toque num vídeo da lista.")
+        return true
+    }
+
+    private fun openSearchResult(videoId: String) {
+        val existing = tutorials.firstOrNull { it.videoId == videoId }
+        if (existing != null) { openTutorial(existing); return }
+        val t = Tutorial("t-${System.currentTimeMillis()}",
+            "Tutorial do YouTube", videoId,
+            listOf(TutorialChapter("Início", 0, listOf(
+                TutorialStep("Assista ao vídeo e edite os capítulos no menu de opções, em Editar capítulos")))))
+        tutorials.add(0, t); TutorialStore.saveTutorials(this, tutorials)
+        openTutorial(t)
+        fetchVideoTitle(t)
     }
 
     private fun generateWithAi(query: String) {
@@ -388,6 +559,10 @@ class MainActivity : Activity() {
     /** Tela de resultado (depois da pesquisa): player fixo + tópicos + chatbot. */
     private fun showResult() {
         onHome = false
+        onSearchResults = false
+        openingSearchVideoId = null
+        searchResultsWebView?.destroy()
+        searchResultsWebView = null
         val root = rootLayout()
         root.addView(topBar(home = false))
 
@@ -405,11 +580,24 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             setBackgroundColor(Color.BLACK)
             addJavascriptInterface(object {
-                @JavascriptInterface fun onPlayerError(code: Int) {
-                    runOnUiThread { showPlayerFallback(code) }
+                @JavascriptInterface fun onPlayerError(code: Int, generation: Int) {
+                    runOnUiThread { handlePlayerError(code, generation) }
+                }
+                @JavascriptInterface fun onWatchCheck(generation: Int, hasVideo: Boolean) {
+                    runOnUiThread { handleWatchCheck(generation, hasVideo) }
                 }
             }, "Android")
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    handlePlayerNavigation(request)
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                    handlePlayerNavigation(null, Uri.parse(url))
+                override fun onPageFinished(view: WebView, url: String) {
+                    super.onPageFinished(view, url)
+                    if (playerMode == "watch") prepareWatchPage(playerLoadGeneration)
+                }
+            }
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                     fullscreenView = view; fullscreenCallback = callback
@@ -427,25 +615,17 @@ class MainActivity : Activity() {
         // Título do vídeo sobreposto, como no mockup (sem bloquear o player).
         playerTitle = label("", 13f, Color.WHITE, true).apply {
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10), dp(8), dp(34), dp(8))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
             isClickable = false; isFocusable = false
         }
         playerBox.addView(playerTitle, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
-        playerBox.addView(FrameLayout(this).apply {
-            contentDescription = "Abrir no YouTube"; isClickable = true; isFocusable = true
-            addView(IconView(this@MainActivity, IconKind.EXTERNAL, Color.WHITE).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
-            })
-            setOnClickListener { openInYouTube() }
-        }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END))
-        // Capa + abrir no YouTube quando o embed é bloqueado (erro 152/150/101).
+        // Capa + aviso dentro do app se nem o embed nem a página watch tocarem.
         playerFallback = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             visibility = View.GONE; setBackgroundColor(Color.parseColor("#101A2E"))
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            setOnClickListener { openInYouTube() }
         }
         playerBox.addView(playerFallback, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -487,24 +667,43 @@ class MainActivity : Activity() {
         askArea.addView(chatScroll)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(card, 23, stroke); setPadding(dp(11), 0, dp(3), 0)
+            background = rounded(card, 23, stroke); setPadding(dp(6), 0, dp(3), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
                 .apply { topMargin = dp(8) }
         }
-        row.addView(icon(IconKind.ROBOT, 22))
+        row.addView(iconButton(IconKind.ROBOT, "Perguntar ao chatbot", boxed = false,
+            touchDp = 40, iconDp = 22) {
+            if (::questionField.isInitialized) showKeyboard(questionField)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT)
+        })
         questionField = EditText(this).apply {
             hint = "Tire dúvidas sobre o vídeo ou pesquise tópicos..."
             setHintTextColor(textMuted); setTextColor(textMain); textSize = 13.5f
             includeFontPadding = false; background = null
             setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_SEND
-            setPadding(dp(8), 0, dp(4), 0)
+            setPadding(dp(2), 0, dp(4), 0)
             setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEND) { askChatbot(); true } else false
+                if (actionId == EditorInfo.IME_ACTION_SEND ||
+                    actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_DONE ||
+                    actionId == EditorInfo.IME_ACTION_SEARCH) {
+                    askChatbot(); true
+                } else false
+            }
+            setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
+                    askChatbot(); true
+                } else false
             }
         }
         row.addView(questionField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        row.addView(iconButton(IconKind.MIC, "Falar pergunta", boxed = false) { voiceForSearch = false; startVoice() })
-        row.addView(sendButton("Enviar pergunta") { askChatbot() })
+        row.addView(iconButton(IconKind.MIC, "Falar pergunta", boxed = false,
+            touchDp = 44) { voiceForSearch = false; startVoice() }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT)
+                .apply { marginStart = dp(2) }
+        })
+        row.addView(sendButton("Enviar pergunta", sizeDp = 40) { askChatbot() })
         askArea.addView(row)
         root.addView(askArea)
         setContentView(root)
@@ -524,13 +723,11 @@ class MainActivity : Activity() {
         PopupMenu(this, anchor).apply {
             menu.add("Adicionar tutorial")
             menu.add("Editar capítulos")
-            menu.add("Abrir no YouTube")
             menu.add("IA do chatbot")
             setOnMenuItemClickListener { item ->
                 when (item.title.toString()) {
                     "Adicionar tutorial" -> showAddTutorial()
                     "Editar capítulos" -> showEditChapters()
-                    "Abrir no YouTube" -> openInYouTube()
                     else -> showAiSettings()
                 }
                 true
@@ -539,18 +736,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openInYouTube() {
-        val t = current
-        if (t != null && t.videoId.isNotEmpty())
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=${t.videoId}")))
-        else toast("Este tutorial ainda não tem vídeo ligado.")
-    }
-
     /** Só tópicos/capítulos: o player fixo não é recriado nem recarregado. */
     private fun renderContent() {
         content.removeAllViews()
         val t = current
-        playerTitle.text = t?.title ?: ""
+        playerTitle.text = if (playerMode == "watch") "" else t?.title ?: ""
         if (t == null) {
             content.addView(label("Nenhum tutorial ainda. Volte e pesquise um tema ou cole um link.", 13f, textMuted))
             return
@@ -640,20 +830,125 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun handlePlayerError(code: Int, generation: Int) {
+        if (generation != playerLoadGeneration || onHome || onSearchResults) return
+        val t = current ?: return
+        // Incorporação bloqueada: tenta a página watch dentro da própria WebView.
+        if ((TutorialLogic.isEmbedBlockedError(code) || code == 5) && !watchFallbackTried &&
+            t.videoId.isNotEmpty()) {
+            loadWatchPage(t, pendingSeekSeconds)
+            return
+        }
+        showPlayerFallback(code)
+    }
+
+    private fun handleWatchCheck(generation: Int, hasVideo: Boolean) {
+        if (generation != playerLoadGeneration || playerMode != "watch") return
+        if (!hasVideo) showPlayerFallback(152)
+    }
+
+    /** Nenhuma navegação do player sai do APK. */
+    private fun handlePlayerNavigation(request: WebResourceRequest?, uri: Uri = request!!.url): Boolean {
+        if (request != null && !request.isForMainFrame) return false
+        val url = uri.toString()
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") {
+            toast("O vídeo fica dentro do app.")
+            return true
+        }
+        if (playerMode == "watch") {
+            val tappedId = TutorialLogic.parseYouTubeId(url)
+            if (tappedId != null && (url.contains("/watch") || url.contains("/shorts/") ||
+                    url.contains("/live/") || url.contains("youtu.be/"))) {
+                if (tappedId == current?.videoId) return false
+                // Vídeo relacionado tocado na página interna vira tutorial aqui dentro.
+                webView.post { openSearchResult(tappedId) }
+                return true
+            }
+            if (isAllowedInternalHost(uri)) return false
+            toast("O vídeo fica dentro do app.")
+            return true
+        }
+        // Embed: link dentro do player (logo/título) não troca a página nem sai do app.
+        toast("O vídeo fica dentro do app.")
+        return true
+    }
+
+    /** Na página watch interna: leva ao tempo do capítulo e confirma se há vídeo tocável. */
+    private fun prepareWatchPage(generation: Int) {
+        if (!::webView.isInitialized) return
+        val seconds = pendingSeekSeconds
+        webView.evaluateJavascript(
+            """
+            (function(){
+              var tries=0;
+              function attempt(){
+                var v=document.querySelector('video');
+                var text=(document.body&&document.body.innerText||'').toLowerCase();
+                var unavailable=text.indexOf('video unavailable')>=0 ||
+                  text.indexOf('vídeo indisponível')>=0 ||
+                  text.indexOf('este vídeo não está disponível')>=0;
+                if(v && !unavailable){
+                  try{
+                    if($seconds>0 && Math.abs(v.currentTime-$seconds)>2) v.currentTime=$seconds;
+                    var p=v.play(); if(p&&p.catch) p.catch(function(){});
+                  }catch(e){}
+                  Android.onWatchCheck($generation,true);
+                  return;
+                }
+                tries++;
+                if(tries<16) setTimeout(attempt,500);
+                else Android.onWatchCheck($generation,false);
+              }
+              attempt();
+            })();
+            """.trimIndent(), null)
+    }
+
+    private fun loadWatchPage(t: Tutorial, startSeconds: Int) {
+        if (!::webView.isInitialized || t.videoId.isEmpty()) return
+        watchFallbackTried = true
+        playerMode = "watch"
+        pendingSeekSeconds = startSeconds.coerceAtLeast(0)
+        playerLoadGeneration++
+        if (::playerFallback.isInitialized) playerFallback.visibility = View.GONE
+        // A página interna já mostra o título; não cobrir os controles dela.
+        playerTitle.text = ""
+        webView.loadUrl(TutorialLogic.internalWatchUrl(t.videoId, pendingSeekSeconds))
+    }
+
     private fun showPlayerFallback(code: Int) {
         if (!::playerFallback.isInitialized) return
         val t = current ?: return
+        playerMode = "blocked"
+        playerLoadGeneration++
         playerFallback.removeAllViews()
-        playerFallback.addView(icon(IconKind.PLAY, 46, Color.WHITE))
+        playerFallback.addView(icon(IconKind.PLAY, 40, Color.WHITE))
         playerFallback.addView(label(
-            "Este vídeo não toca incorporado (erro $code).\nToque para assistir no YouTube.",
-            13.5f, textMain).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
-        playerFallback.addView(smallButton("Assistir o vídeo no YouTube", 13f) { openInYouTube() }
-            .apply {
-                setTextColor(Color.BLACK); background = rounded(Color.WHITE, 18)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)).apply { topMargin = dp(12) }
+            "Este vídeo não tocou dentro do app (erro $code).\n" +
+            "O dono pode ter bloqueado a reprodução incorporada. Pesquise outro vídeo aqui no app.",
+            13f, textMain).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); setLineSpacing(0f, 1.15f)
             })
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10) }
+        }
+        actions.addView(smallButton("Tentar de novo", 12.5f) {
+            loadVideo(t, pendingSeekSeconds)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
+        })
+        actions.addView(smallButton("Buscar outro vídeo", 12.5f, selected = true) {
+            showInternalSearch(t.title)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginStart = dp(8) }
+        })
+        playerFallback.addView(actions)
         // Capa do vídeo atrás do aviso.
         if (t.videoId.isNotEmpty()) {
             webView.loadDataWithBaseURL(null,
@@ -667,28 +962,41 @@ class MainActivity : Activity() {
     private fun loadVideo(t: Tutorial?, startSeconds: Int) {
         if (!::webView.isInitialized) return
         playerTitle.text = t?.title ?: ""
+        pendingSeekSeconds = startSeconds.coerceAtLeast(0)
+        watchFallbackTried = false
+        playerLoadGeneration++
+        val generation = playerLoadGeneration
         if (::playerFallback.isInitialized) playerFallback.visibility = View.GONE
         if (t == null || t.videoId.isEmpty()) {
+            playerMode = "none"
             webView.loadDataWithBaseURL(null,
                 "<body style='background:#000;color:#9AA8BE;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100%;margin:0'>" +
-                "<div style='text-align:center;font-size:14px'>Sem vídeo ligado ainda.<br>Pesquise no YouTube ou cole um link no menu de opções, em Editar capítulos.</div></body>",
+                "<div style='text-align:center;font-size:14px'>Sem vídeo ligado ainda.<br>Volte e pesquise um tema, ou cole um link no menu de opções, em Editar capítulos.</div></body>",
                 "text/html", "utf-8", null)
             return
         }
-        // IFrame API oficial: seekTo por capítulo e onError (152/150/101 = embed bloqueado).
+        playerMode = "embed"
+        // IFrame API oficial: seekTo por capítulo e onError (152/150/101 = embed bloqueado,
+        // que cai para a página watch dentro do APK em handlePlayerError).
         val html = """
             <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
             <style>html,body{margin:0;padding:0;background:#000;height:100%}#player{width:100%;height:100%}</style>
             <script src="https://www.youtube.com/iframe_api"></script>
             </head><body><div id="player"></div>
             <script>
-            var player;
+            var player; var pendingSeek=$pendingSeekSeconds;
             function onYouTubeIframeAPIReady(){
               player=new YT.Player('player',{videoId:'${t.videoId}',
-                playerVars:{rel:0,playsinline:1,start:$startSeconds},
-                events:{onError:function(e){Android.onPlayerError(e.data);}}});
+                playerVars:{rel:0,playsinline:1,start:$pendingSeekSeconds},
+                events:{
+                  onReady:function(e){if(pendingSeek>0){e.target.seekTo(pendingSeek,true);}},
+                  onError:function(e){Android.onPlayerError(e.data,$generation);}
+                }});
             }
-            function seekTo(s){if(player&&player.seekTo){player.seekTo(s,true);player.playVideo();}}
+            function seekTo(s){
+              pendingSeek=s;
+              if(player&&player.seekTo){player.seekTo(s,true);player.playVideo();}
+            }
             </script></body></html>""".trimIndent()
         webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null)
     }
@@ -696,16 +1004,31 @@ class MainActivity : Activity() {
     private fun seekTo(seconds: Int) {
         val t = current ?: return
         if (t.videoId.isEmpty()) {
-            toast("Ligue um vídeo do YouTube para pular para ${TutorialLogic.formatTime(seconds)}.")
+            toast("Ligue um vídeo para pular para ${TutorialLogic.formatTime(seconds)}.")
             return
         }
-        if (::playerFallback.isInitialized && playerFallback.visibility == View.VISIBLE) {
-            // Embed bloqueado: abre no YouTube já no tempo do capítulo.
-            startActivity(Intent(Intent.ACTION_VIEW,
-                Uri.parse("https://www.youtube.com/watch?v=${t.videoId}&t=${seconds}s")))
-            return
+        pendingSeekSeconds = seconds.coerceAtLeast(0)
+        when (playerMode) {
+            "watch" -> webView.evaluateJavascript(
+                """
+                (function(){
+                  var v=document.querySelector('video');
+                  if(!v) return false;
+                  v.currentTime=$pendingSeekSeconds;
+                  var p=v.play(); if(p&&p.catch) p.catch(function(){});
+                  return true;
+                })();
+                """.trimIndent()
+            ) { result ->
+                // Se a página ainda não tem o elemento de vídeo, recarrega a
+                // própria página interna já no tempo do capítulo.
+                if (result != "true" && playerMode == "watch" && current?.id == t.id)
+                    loadWatchPage(t, pendingSeekSeconds)
+            }
+            "blocked" -> toast(
+                "Este vídeo não tocou dentro do app. Use Buscar outro vídeo para trocar sem sair daqui.")
+            else -> webView.evaluateJavascript("seekTo($pendingSeekSeconds)", null)
         }
-        webView.evaluateJavascript("seekTo($seconds)", null)
     }
 
     private fun copyText(text: String) {
@@ -734,8 +1057,14 @@ class MainActivity : Activity() {
 
     private fun askChatbot() {
         val q = questionField.text.toString().trim()
-        if (q.isEmpty()) return
+        if (q.isEmpty()) {
+            // Antes voltava em silêncio e parecia botão sem função.
+            toast("Digite sua pergunta ou toque no microfone")
+            showKeyboard(questionField)
+            return
+        }
         val t = current ?: run { toast("Adicione um tutorial primeiro."); return }
+        hideKeyboard(questionField)
         questionField.setText("")
         addChat("Você", q)
         TutorialStore.addHistory(this, "${t.title} — $q")
@@ -903,11 +1232,17 @@ class MainActivity : Activity() {
 
     override fun onBackPressed() {
         if (fullscreenView != null) { webView.webChromeClient?.onHideCustomView(); return }
+        if (onSearchResults) {
+            val results = searchResultsWebView
+            if (results != null && results.canGoBack()) results.goBack() else showHome()
+            return
+        }
         if (!onHome) { showHome(); return }
         super.onBackPressed()
     }
 
     override fun onDestroy() {
+        searchResultsWebView?.destroy()
         if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
     }
@@ -916,7 +1251,7 @@ class MainActivity : Activity() {
 /** Ícones desenhados em Canvas (sem emoji, sem imagem externa). Grade 24x24. */
 enum class IconKind {
     ROBOT, ROBOT_BIG, PERSON, HISTORY, BOOKMARK, MORE, BACK, SEARCH, MIC, SEND,
-    BULB, PYTHON, PALETTE, BOLT, PLAY, EXTERNAL, CHEVRON_UP, CHEVRON_DOWN,
+    BULB, PYTHON, PALETTE, BOLT, PLAY, CHEVRON_UP, CHEVRON_DOWN,
     CHECK_ON, CHECK_OFF
 }
 
@@ -1051,15 +1386,6 @@ class IconView(context: Context, private val kind: IconKind,
                     moveTo(9.6f, 7.8f); lineTo(16.8f, 12f); lineTo(9.6f, 16.2f); close()
                 }
                 canvas.drawPath(p, fill)
-            }
-            IconKind.EXTERNAL -> {
-                stroke.color = tint
-                val p = android.graphics.Path().apply {
-                    moveTo(9f, 4.5f); lineTo(19.5f, 4.5f); lineTo(19.5f, 15f)
-                    moveTo(19.2f, 4.8f); lineTo(10f, 14f)
-                    moveTo(18f, 13.5f); lineTo(18f, 19.5f); lineTo(4.5f, 19.5f); lineTo(4.5f, 6f); lineTo(10.5f, 6f)
-                }
-                canvas.drawPath(p, stroke)
             }
             IconKind.CHEVRON_UP, IconKind.CHEVRON_DOWN -> {
                 stroke.color = tint
