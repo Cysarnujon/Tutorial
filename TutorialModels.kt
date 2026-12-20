@@ -198,8 +198,67 @@ object TutorialLogic {
         return null
     }
 
-    fun normalize(s: String): String =
-        Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+    // Normalizar era chamado milhares de vezes ao montar a árvore (211+
+    // aulas) e compilava regex a cada vez: travava o aparelho. Agora é
+    // mapa de acentos + cache LRU, sem regex nem Normalizer no caminho quente.
+    private val normalizeCache = object : LinkedHashMap<String, String>(512, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) =
+            size > 4000
+    }
+    private val accentMap = mapOf(
+        'à' to "a", 'á' to "a", 'â' to "a", 'ã' to "a", 'ä' to "a", 'å' to "a",
+        'è' to "e", 'é' to "e", 'ê' to "e", 'ë' to "e",
+        'ì' to "i", 'í' to "i", 'î' to "i", 'ï' to "i",
+        'ò' to "o", 'ó' to "o", 'ô' to "o", 'õ' to "o", 'ö' to "o",
+        'ù' to "u", 'ú' to "u", 'û' to "u", 'ü' to "u",
+        'ç' to "c", 'ñ' to "n", 'ý' to "y", 'ÿ' to "y", 'æ' to "ae", 'œ' to "oe")
+
+    fun normalize(s: String): String {
+        synchronized(normalizeCache) { normalizeCache[s]?.let { return it } }
+        val out = buildString(s.length) {
+            for (raw in s) {
+                val c = raw.lowercaseChar()
+                val mapped = accentMap[c]
+                when {
+                    mapped != null -> append(mapped)
+                    c.code in 0x300..0x36f -> Unit // marca combinante solta
+                    else -> append(c)
+                }
+            }
+        }
+        synchronized(normalizeCache) { normalizeCache[s] = out }
+        return out
+    }
+
+    /** Palavras [a-z0-9] de um texto já normalizado, sem regex. */
+    fun wordsOf(normalized: String): List<String> {
+        val out = mutableListOf<String>(); var start = -1
+        for (i in normalized.indices) {
+            val c = normalized[i]
+            val word = c in 'a'..'z' || c in '0'..'9'
+            if (word && start < 0) start = i
+            if (!word && start >= 0) { out += normalized.substring(start, i); start = -1 }
+        }
+        if (start >= 0) out += normalized.substring(start)
+        return out
+    }
+
+    /** Frase como palavra inteira no texto normalizado, sem compilar regex. */
+    fun containsPhrase(normalizedText: String, normalizedPhrase: String): Boolean {
+        if (normalizedPhrase.isEmpty()) return false
+        var from = 0
+        while (true) {
+            val idx = normalizedText.indexOf(normalizedPhrase, from)
+            if (idx < 0) return false
+            val beforeOk = idx == 0 || normalizedText[idx - 1] !in 'a'..'z' &&
+                normalizedText[idx - 1] !in '0'..'9'
+            val end = idx + normalizedPhrase.length
+            val afterOk = end >= normalizedText.length ||
+                normalizedText[end] !in 'a'..'z' && normalizedText[end] !in '0'..'9'
+            if (beforeOk && afterOk) return true
+            from = idx + 1
+        }
+    }
 
     /** Resposta local: busca nos capítulos/passos. Null = não achou no conteúdo. */
     fun localAnswer(tutorial: Tutorial, question: String): String? {
@@ -637,9 +696,10 @@ data class PlannedBranch(
     val modules: List<PlannedModule> = emptyList(),
     val children: List<PlannedBranch> = emptyList()
 ) {
-    /** Módulos deste ramo e dos filhos, na ordem da árvore. */
-    val allModules: List<PlannedModule>
-        get() = modules + children.flatMap { it.allModules }
+    /** Módulos deste ramo e dos filhos, na ordem da árvore (calculado uma vez). */
+    val allModules: List<PlannedModule> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        modules + children.flatMap { it.allModules }
+    }
 }
 
 data class CoursePlan(
@@ -648,36 +708,38 @@ data class CoursePlan(
     val matchKeywords: List<String>,
     val branches: List<PlannedBranch>
 ) {
+    // Acessores da árvore são preguiçosos e guardados: antes cada acesso
+    // a modules/paths/keywords remontava a árvore inteira (211+ aulas),
+    // e o placement acessava isso dentro de laços — travada na certa.
     /** Todos os módulos da árvore, na ordem (ramo a ramo, básico -> avançado). */
-    val modules: List<PlannedModule>
-        get() = branches.flatMap { it.allModules }
+    val modules: List<PlannedModule> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        branches.flatMap { it.allModules }
+    }
 
     /** Caminhos de ramo de cada módulo, na mesma ordem de [modules]. */
-    val moduleBranchPaths: List<List<String>>
-        get() {
-            val out = mutableListOf<List<String>>()
-            fun walk(branch: PlannedBranch, path: List<String>) {
-                val here = if (branch.title.isBlank()) path else path + branch.title
-                repeat(branch.modules.size) { out += here }
-                branch.children.forEach { walk(it, here) }
-            }
-            branches.forEach { walk(it, emptyList()) }
-            return out
+    val moduleBranchPaths: List<List<String>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val out = mutableListOf<List<String>>()
+        fun walk(branch: PlannedBranch, path: List<String>) {
+            val here = if (branch.title.isBlank()) path else path + branch.title
+            repeat(branch.modules.size) { out += here }
+            branch.children.forEach { walk(it, here) }
         }
+        branches.forEach { walk(it, emptyList()) }
+        out
+    }
 
     /** Palavras-chave dos ramos de cada módulo, na mesma ordem de [modules]. */
-    val moduleBranchKeywords: List<List<String>>
-        get() {
-            val out = mutableListOf<List<String>>()
-            fun walk(branch: PlannedBranch, keywords: List<String>) {
-                val here = keywords + branch.keywords +
-                    listOf(TutorialLogic.normalize(branch.title)).filter { it.isNotBlank() }
-                repeat(branch.modules.size) { out += here.distinct() }
-                branch.children.forEach { walk(it, here) }
-            }
-            branches.forEach { walk(it, emptyList()) }
-            return out
+    val moduleBranchKeywords: List<List<String>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val out = mutableListOf<List<String>>()
+        fun walk(branch: PlannedBranch, keywords: List<String>) {
+            val here = keywords + branch.keywords +
+                listOf(TutorialLogic.normalize(branch.title)).filter { it.isNotBlank() }
+            repeat(branch.modules.size) { out += here.distinct() }
+            branch.children.forEach { walk(it, here) }
         }
+        branches.forEach { walk(it, emptyList()) }
+        out
+    }
 }
 
 /** Aula na tela do curso: tutorial salvo, ou estrutura ainda sem vídeo. */
@@ -701,8 +763,9 @@ data class CourseBranchView(
     val branches: List<CourseBranchView> = emptyList(),
     val modules: List<CourseModuleView> = emptyList()
 ) {
-    val allModules: List<CourseModuleView>
-        get() = modules + branches.flatMap { it.allModules }
+    val allModules: List<CourseModuleView> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        modules + branches.flatMap { it.allModules }
+    }
 }
 data class CourseView(
     val id: String,
@@ -711,9 +774,10 @@ data class CourseView(
     val savedCount: Int,
     val plannedCount: Int
 ) {
-    /** Todos os módulos da árvore, na ordem. */
-    val modules: List<CourseModuleView>
-        get() = branches.flatMap { it.allModules }
+    /** Todos os módulos da árvore, na ordem (calculado uma vez). */
+    val modules: List<CourseModuleView> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        branches.flatMap { it.allModules }
+    }
 }
 
 object CourseLogic {
@@ -743,6 +807,23 @@ object CourseLogic {
     private fun branchGroup(title: String, keywords: List<String>,
                             vararg children: PlannedBranch) =
         PlannedBranch(title, keywords, children = children.toList())
+
+    // ---- Caches da árvore (performance, sem perder nada) ----
+    // Normalizar/fundir planos e montar os cursos custava centenas de ms
+    // no desktop e segundos no aparelho, e rodava a cada toque (abrir
+    // curso, marcar concluído, mostrar onde a aula está). Com os mesmos
+    // objetos de entrada, o resultado guardado é reusado; qualquer vídeo
+    // ou plano novo/trocado muda a identidade e invalida sozinho.
+    private var normalizeCacheIn: List<CoursePlan>? = null
+    private var normalizeCacheOut: List<CoursePlan>? = null
+    private var buildCacheTutorials: List<Tutorial>? = null
+    private var buildCachePlans: List<CoursePlan>? = null
+    private var buildCacheOut: List<CourseView>? = null
+    private val canonicalCache =
+        java.util.Collections.synchronizedMap(java.util.IdentityHashMap<CoursePlan, CoursePlan>())
+
+    private fun <T> sameObjects(a: List<T>?, b: List<T>): Boolean =
+        a != null && a.size == b.size && a.indices.all { a[it] === b[it] }
 
     /**
      * Mapas de conteúdo dos assuntos conhecidos, já com o assunto MAIOR
@@ -1052,10 +1133,7 @@ object CourseLogic {
     fun knownSubjectOf(text: String): CoursePlan? {
         val norm = TutorialLogic.normalize(text)
         return knownCourses.firstOrNull { plan ->
-            plan.matchKeywords.any { kw ->
-                Regex("(?<![a-z0-9])" + Regex.escape(kw) + "(?![a-z0-9])")
-                    .containsMatchIn(norm)
-            }
+            plan.matchKeywords.any { kw -> TutorialLogic.containsPhrase(norm, kw) }
         }
     }
 
@@ -1066,7 +1144,7 @@ object CourseLogic {
      */
     fun subjectKey(text: String): String {
         knownSubjectOf(text)?.let { return it.id }
-        val words = TutorialLogic.normalize(text).split(Regex("[^a-z0-9]+"))
+        val words = TutorialLogic.wordsOf(TutorialLogic.normalize(text))
             .filter { it.isNotEmpty() && it !in subjectFiller }
             .distinct()
         return words.joinToString(" ")
@@ -1120,10 +1198,18 @@ object CourseLogic {
         return w
     }
 
-    private fun significantStems(title: String): Set<String> =
-        TutorialLogic.normalize(title).split(Regex("[^a-z0-9]+"))
+    private val stemsCache = object : LinkedHashMap<String, Set<String>>(512, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>) =
+            size > 4000
+    }
+    private fun significantStems(title: String): Set<String> {
+        synchronized(stemsCache) { stemsCache[title]?.let { return it } }
+        val out = TutorialLogic.wordsOf(TutorialLogic.normalize(title))
             .filter { it.length > 2 && it !in subjectFiller }
             .map { stem(it) }.toSet()
+        synchronized(stemsCache) { stemsCache[title] = out }
+        return out
+    }
 
     /** Aulas com o mesmo assunto, mesmo com redação diferente, são a mesma aula. */
     private fun sameLesson(a: String, b: String): Boolean {
@@ -1263,6 +1349,15 @@ object CourseLogic {
      * ramo DAWs > FL Studio.
      */
     private fun canonicalPlan(plan: CoursePlan, forcedTitle: String? = null): CoursePlan {
+        // Mapa pronto canônico é sempre o mesmo: limpar/fundir as 211
+        // aulas dele a cada normalização era o maior peso da travada.
+        if (forcedTitle == null) canonicalCache[plan]?.let { return it }
+        val out = canonicalPlanUncached(plan, forcedTitle)
+        if (forcedTitle == null) canonicalCache[plan] = out
+        return out
+    }
+
+    private fun canonicalPlanUncached(plan: CoursePlan, forcedTitle: String? = null): CoursePlan {
         val subject = subjectKey(forcedTitle ?: plan.title)
         val known = knownCourses.firstOrNull { it.id == subject }
         val title = known?.title ?: forcedTitle?.let { cleanCourseTitle(it) }
@@ -1304,13 +1399,16 @@ object CourseLogic {
                 existing.lessons.any { a -> mod.lessons.any { b -> sameLesson(a.title, b.title) } }
             }
         }
+        // Índices calculados uma vez: antes findModule (que compara aula
+        // a aula) rodava de novo para cada vizinho de cada módulo novo.
+        val foundAtStart = incoming.map { findModule(it) }
         incoming.forEachIndexed { incomingIndex, mod ->
             val found = findModule(mod)
             if (found < 0) {
-                val prev = incoming.take(incomingIndex)
-                    .lastOrNull { findModule(it) >= 0 }?.let { findModule(it) }
-                val next = incoming.drop(incomingIndex + 1)
-                    .firstOrNull { findModule(it) >= 0 }?.let { findModule(it) }
+                val prev = (incomingIndex - 1 downTo 0)
+                    .firstOrNull { foundAtStart[it] >= 0 }?.let { foundAtStart[it] }
+                val next = (incomingIndex + 1 until incoming.size)
+                    .firstOrNull { foundAtStart[it] >= 0 }?.let { foundAtStart[it] }
                 val rank = moduleRank(mod.title)
                 val byRank = modules.indexOfFirst { moduleRank(it.title) > rank }
                     .let { if (it < 0) modules.size else it }
@@ -1543,6 +1641,17 @@ object CourseLogic {
      */
     fun normalizeAiPlans(plans: List<CoursePlan>): List<CoursePlan> {
         if (plans.isEmpty()) return emptyList()
+        synchronized(this) {
+            if (sameObjects(normalizeCacheIn, plans)) return normalizeCacheOut!!
+        }
+        val out = normalizeAiPlansUncached(plans)
+        synchronized(this) {
+            normalizeCacheIn = plans.toList(); normalizeCacheOut = out
+        }
+        return out
+    }
+
+    private fun normalizeAiPlansUncached(plans: List<CoursePlan>): List<CoursePlan> {
         val parent = IntArray(plans.size) { it }
         fun find(i: Int): Int = if (parent[i] == i) i else find(parent[i]).also { parent[i] = it }
         for (i in plans.indices) for (j in i + 1 until plans.size)
@@ -1628,8 +1737,7 @@ object CourseLogic {
     private fun keywordScore(text: String, keywords: List<String>): Int =
         // Palavra inteira: "eq" não casa dentro de "sequência", "for" não casa em "formação".
         keywords.sumOf { kw ->
-            if (Regex("(?<![a-z0-9])" + Regex.escape(kw) + "(?![a-z0-9])").containsMatchIn(text))
-                kw.length else 0
+            if (TutorialLogic.containsPhrase(text, kw)) kw.length else 0
         }
 
     /**
@@ -1725,7 +1833,9 @@ object CourseLogic {
      * daquele módulo — nunca some da estrutura.
      */
     private fun placement(plan: CoursePlan, t: Tutorial): Pair<Int, Int> {
+        val modules = plan.modules
         val paths = plan.moduleBranchPaths
+        val branchKeywords = plan.moduleBranchKeywords
         val storedSegments = t.branchTitle.split('>', '·')
             .map { it.trim() }.filter { it.isNotEmpty() }
         fun pathMatches(mi: Int): Boolean {
@@ -1742,11 +1852,11 @@ object CourseLogic {
         if (t.moduleTitle.isNotBlank() || t.lessonTitle.isNotBlank() ||
             storedSegments.isNotEmpty()) {
             val cleanModule = cleanModuleTitle(t.moduleTitle)
-            val inBranch = plan.modules.indices.filter { pathMatches(it) }
-            val searchOrder = inBranch + plan.modules.indices.filter { it !in inBranch }
+            val inBranch = modules.indices.filter { pathMatches(it) }
+            val searchOrder = inBranch + modules.indices.filter { it !in inBranch }
             if (t.lessonTitle.isNotBlank()) {
                 for (mi in searchOrder) {
-                    val li = plan.modules[mi].lessons.indexOfFirst {
+                    val li = modules[mi].lessons.indexOfFirst {
                         sameLesson(it.title, t.lessonTitle)
                     }
                     if (li >= 0) return mi to li
@@ -1754,22 +1864,22 @@ object CourseLogic {
             }
             val moduleCandidates = searchOrder.filter {
                 cleanModule.isNotEmpty() &&
-                    TutorialLogic.normalize(plan.modules[it].title) ==
+                    TutorialLogic.normalize(modules[it].title) ==
                     TutorialLogic.normalize(cleanModule)
             }
             val mi = moduleCandidates.firstOrNull { it in inBranch }
                 ?: moduleCandidates.singleOrNull()
                 ?: moduleCandidates.firstOrNull()
             if (mi != null && t.courseId.isNotBlank() && t.lessonTitle.isNotBlank())
-                return mi to plan.modules[mi].lessons.size
+                return mi to modules[mi].lessons.size
         }
         val titleText = textOf(t)
         val chapterText = TutorialLogic.normalize(t.chapters.joinToString(" ") { it.title })
         var bestModule = -1; var bestLesson = -1; var bestScore = 0
-        plan.modules.forEachIndexed { mi, mod ->
+        modules.forEachIndexed { mi, mod ->
             // A ferramenta/ramo citado no título puxa a aula para o ramo dele.
             val branchScore = keywordScore(titleText,
-                plan.moduleBranchKeywords.getOrNull(mi).orEmpty()) * 2
+                branchKeywords.getOrNull(mi).orEmpty()) * 2
             mod.lessons.forEachIndexed { li, planned ->
                 val lessonScore = keywordScore(titleText, planned.keywords) * 3 +
                     keywordScore(chapterText, planned.keywords)
@@ -1781,11 +1891,11 @@ object CourseLogic {
         }
         if (bestModule >= 0 && bestScore > 0) return bestModule to bestLesson
         // Sem casamento de aula: nível dentro do ramo citado, se houver.
-        val branchModules = plan.modules.indices.filter { mi ->
+        val branchModules = modules.indices.filter { mi ->
             pathMatches(mi) || keywordScore(titleText,
-                plan.moduleBranchKeywords.getOrNull(mi).orEmpty()) > 0
+                branchKeywords.getOrNull(mi).orEmpty()) > 0
         }
-        val pool = branchModules.ifEmpty { plan.modules.indices.toList() }
+        val pool = branchModules.ifEmpty { modules.indices.toList() }
         val levelModule = when {
             listOf("avancado", "profissional", "master").any { titleText.contains(it) } ->
                 pool.last()
@@ -1794,7 +1904,7 @@ object CourseLogic {
             else -> pool.first()
         }
         // Aula extra: depois das aulas planejadas daquele módulo.
-        return levelModule to plan.modules[levelModule].lessons.size
+        return levelModule to modules[levelModule].lessons.size
     }
 
     /**
@@ -1928,6 +2038,21 @@ object CourseLogic {
      * conteúdo, não a de salvar.
      */
     fun buildCourses(tutorials: List<Tutorial>,
+                     aiPlans: List<CoursePlan> = emptyList()): List<CourseView> {
+        synchronized(this) {
+            if (sameObjects(buildCacheTutorials, tutorials) &&
+                sameObjects(buildCachePlans, aiPlans)) return buildCacheOut!!
+        }
+        val out = buildCoursesUncached(tutorials, aiPlans)
+        synchronized(this) {
+            buildCacheTutorials = tutorials.toList()
+            buildCachePlans = aiPlans.toList()
+            buildCacheOut = out
+        }
+        return out
+    }
+
+    private fun buildCoursesUncached(tutorials: List<Tutorial>,
                      aiPlans: List<CoursePlan> = emptyList()): List<CourseView> {
         val normalized = normalizeAiPlans(aiPlans)
         val bySubject = linkedMapOf<String,
@@ -2384,5 +2509,268 @@ object AiLogic {
         val finalBranch = plan.moduleBranchPaths.getOrNull(finalIdx)
             ?.joinToString(" > ") ?: branchPath.joinToString(" > ")
         return AiRecognition(plan.title, finalModule, lesson, plan, chapters, finalBranch)
+    }
+}
+
+/** Ação que a IA do ícone pode executar dentro do app. */
+sealed class AiAction {
+    /** Mapear a categoria principal do início ao fim / montar o curso. */
+    data class MapCategory(val category: String) : AiAction()
+    /** Gerar os tópicos do vídeo aberto. */
+    object GenerateTopics : AiAction()
+    /** Pesquisar vídeos de um tema dentro do app. */
+    data class Search(val query: String) : AiAction()
+    /** Abrir curso/aula salva (ou pesquisar a aula planejada). */
+    data class Open(val query: String) : AiAction()
+    object None : AiAction()
+}
+
+data class AiAssistantReply(val answer: String, val action: AiAction)
+
+/**
+ * Conversa com a IA pelo ícone na barra de pesquisa: mandar mensagem,
+ * perguntar e pedir para ela FAZER alguma coisa no app (mapear a
+ * categoria, montar curso, gerar tópicos, pesquisar, abrir aula).
+ * A IA responde em formato com a ação; o app executa o que é executável.
+ */
+object AiAssistantLogic {
+    fun buildAssistantPrompt(request: String, contextSummary: String = "",
+                             currentTutorialTitle: String = ""): String = buildString {
+        append("Você é a IA do app TutorialAI Chatbot. O usuário pode conversar, ")
+        append("perguntar qualquer coisa e pedir para você fazer coisas dentro do app: ")
+        append("mapear uma categoria principal do início ao fim (árvore completa do ")
+        append("campo), montar um curso de um tema, gerar os tópicos do vídeo aberto, ")
+        append("pesquisar vídeos de um tema dentro do app, ou abrir um curso/aula. ")
+        append("Responda em português, direto e curto.\n")
+        if (contextSummary.isNotBlank())
+            append("Cursos que já existem no aparelho: $contextSummary\n")
+        if (currentTutorialTitle.isNotBlank())
+            append("Vídeo aberto agora: $currentTutorialTitle\n")
+        append("Pedido do usuário: $request\n\n")
+        append("Responda SOMENTE neste formato exato:\n")
+        append("ACAO: mapear | gerar_topicos | pesquisar | abrir | nenhuma\n")
+        append("ALVO: categoria, tema, curso ou aula do pedido (vazio se não houver)\n")
+        append("RESPOSTA: sua mensagem para o usuário, dizendo o que vai fazer ou a resposta da pergunta\n")
+        append("Regras: \"mapeia a categoria música\", \"monta um curso de violão\", ")
+        append("\"mapeia FL Studio do início ao fim\" = ACAO mapear, ALVO a categoria/tema. ")
+        append("\"gera os tópicos desse vídeo\" = gerar_topicos. ")
+        append("\"pesquisa vídeos de mixagem\" = pesquisar. ")
+        append("\"abre o curso de música\", \"acha a aula de mixagem\" = abrir. ")
+        append("Pergunta comum, sem ação no app = nenhuma, com a resposta em RESPOSTA.")
+    }
+
+    /** Lê a resposta da IA tolerando acentos/markdown; sem formato, vira só resposta. */
+    fun parseAssistantReply(text: String): AiAssistantReply {
+        var actionRaw = ""; var target = ""; val answerLines = mutableListOf<String>()
+        var inAnswer = false
+        for (raw in text.lines()) {
+            val line = raw.trim().trim('*', '`', ' ')
+            if (line.isEmpty()) continue
+            val norm = TutorialLogic.normalize(line)
+            when {
+                norm.startsWith("acao:") -> {
+                    actionRaw = TutorialLogic.normalize(line.substringAfter(':'))
+                        .trim().replace(' ', '_'); inAnswer = false
+                }
+                norm.startsWith("alvo:") -> {
+                    target = line.substringAfter(':').trim().trim('*', '`', '"', ' ')
+                    inAnswer = false
+                }
+                norm.startsWith("resposta:") -> {
+                    inAnswer = true
+                    line.substringAfter(':').trim().takeIf { it.isNotEmpty() }
+                        ?.let { answerLines += it }
+                }
+                inAnswer -> answerLines += line
+            }
+        }
+        val answer = answerLines.joinToString("\n").trim()
+            .ifEmpty { text.trim().take(1200) }
+        val action = when {
+            actionRaw.startsWith("mapear") || actionRaw.startsWith("montar") ||
+                actionRaw.startsWith("curso") ->
+                if (target.isNotBlank()) AiAction.MapCategory(target) else AiAction.None
+            actionRaw.startsWith("gerar") -> AiAction.GenerateTopics
+            actionRaw.startsWith("pesquisar") || actionRaw.startsWith("buscar") ->
+                if (target.isNotBlank()) AiAction.Search(target) else AiAction.None
+            actionRaw.startsWith("abrir") || actionRaw.startsWith("achar") ->
+                if (target.isNotBlank()) AiAction.Open(target) else AiAction.None
+            else -> AiAction.None
+        }
+        return AiAssistantReply(answer, action)
+    }
+
+    /**
+     * Pedido claro reconhecido sem gastar IA (reserva se a IA falhar ou
+     * responder fora do formato). Null = conversa/pergunta comum.
+     */
+    fun localAction(request: String): AiAction? {
+        val norm = TutorialLogic.normalize(request).trim().trimEnd('.', '!', '?')
+        fun after(vararg prefixes: String): String? {
+            for (prefix in prefixes) {
+                val idx = norm.indexOf(prefix)
+                if (idx >= 0) {
+                    val target = request.substring(
+                        minOf(request.length, idx + prefix.length))
+                        .trim().trim(':', '"', ' ')
+                        .removePrefix("de ").removePrefix("do ").removePrefix("da ")
+                        .removePrefix("a categoria ").removePrefix("categoria ")
+                        .trim()
+                    if (target.isNotBlank()) return target
+                }
+            }
+            return null
+        }
+        if (listOf("mapeia", "mapear", "monta um curso", "montar um curso",
+                "monta o curso", "cria um curso", "criar um curso",
+                "mapeamento").any { norm.contains(it) }) {
+            after("mapeia a categoria", "mapear a categoria", "mapeia", "mapear",
+                "monta um curso de", "montar um curso de", "monta o curso de",
+                "cria um curso de", "criar um curso de", "curso de")
+                ?.let { return AiAction.MapCategory(it) }
+        }
+        if (norm.contains("topico") &&
+            listOf("gera", "gerar", "cria", "criar", "faz", "fazer")
+                .any { norm.contains(it) }) return AiAction.GenerateTopics
+        if (listOf("pesquisa", "pesquisar", "busca", "buscar", "procura",
+                "procurar").any { norm.startsWith(it) }) {
+            after("pesquisa videos de", "pesquisa", "pesquisar", "busca",
+                "buscar", "procura", "procurar")?.let { return AiAction.Search(it) }
+        }
+        if (listOf("abre", "abrir", "acha", "achar", "encontra", "encontrar")
+                .any { norm.startsWith(it) }) {
+            after("abre o curso de", "abre a aula de", "abre", "abrir",
+                "acha a aula de", "acha", "achar", "encontra", "encontrar")
+                ?.let { return AiAction.Open(it) }
+        }
+        return null
+    }
+
+    /**
+     * Mapeamento da categoria principal do início ao fim: a IA monta a
+     * árvore completa do campo, do primeiro fundamento ao nível mais
+     * avançado, com o que vem antes, depois e ao lado, sem buraco.
+     */
+    fun buildCategoryPrompt(category: String,
+                            existingPlan: CoursePlan? = null): String = buildString {
+        append("Faça o MAPEAMENTO COMPLETO da categoria principal ")
+        append("\"$category\", do início ao fim, em português.\n")
+        append("Primeiro identifique o ASSUNTO MAIOR acima de \"$category\": se ")
+        append("for uma ferramenta, programa, instrumento ou subtema, o curso é o ")
+        append("campo maior acima dele, com os assuntos irmãos ao lado. Nunca ")
+        append("junte coisas diferentes num título só com barra: o título é UM ")
+        append("assunto maior e cada coisa diferente vira um ramo separado ")
+        append("dentro dele (ex.: o curso é Música; Produção Musical e Home ")
+        append("Studio são ramos separados, e FL Studio fica dentro de ")
+        append("Produção Musical > DAWs, ao lado das outras DAWs).\n")
+        append("Monte um CURSO DE VERDADE, completo e sem limite pequeno: do ")
+        append("primeiro fundamento (o que a pessoa precisa antes de tudo) até o ")
+        append("nível mais avançado/profissional, cobrindo o campo inteiro sem ")
+        append("buraco e sem lacuna — pré-requisitos antes, ramos irmãos ao lado, ")
+        append("próximos passos depois. Pode passar de 100 aulas; use quantos ")
+        append("ramos, módulos e aulas a matéria pedir (geralmente 4 a 10 aulas ")
+        append("por módulo, mais se necessário), cada aula com nome específico ")
+        append("do conteúdo, nada de aula genérica para encher, na ordem de ")
+        append("aprendizado do básico ao avançado.\n")
+        if (existingPlan != null) {
+            append("Este curso já existe no aparelho: em CURSO responda exatamente ")
+            append("\"${CourseLogic.cleanCourseTitle(existingPlan.title)}\", reuse a ")
+            append("árvore dele e COMPLETE o mapeamento do início ao fim, ")
+            append("acrescentando os ramos/módulos/aulas que faltam sem apagar nem ")
+            append("resumir o que já existe (")
+            append("${existingPlan.modules.sumOf { it.lessons.size }} aulas já guardadas; ")
+            append("resumo abaixo para caber no pedido):\n")
+            existingPlan.modules.forEachIndexed { mi, m ->
+                val path = existingPlan.moduleBranchPaths.getOrNull(mi).orEmpty()
+                val prefix = (path + m.title).joinToString(" > ")
+                val shown = m.lessons.take(4).joinToString("; ") { it.title }
+                val rest = if (m.lessons.size > 4)
+                    "; ... (+${m.lessons.size - 4} aulas guardadas)" else ""
+                append("- $prefix: $shown$rest\n")
+            }
+        }
+        append("\nResponda SOMENTE neste formato exato, sem texto fora dele:\n")
+        append("CURSO: nome curto do assunto maior (UM assunto só, sem barra)\n")
+        append("ESTRUTURA:\n")
+        append("- Ramo anterior > Módulo: Aula um; Aula dois\n")
+        append("- Ramo principal > Sub-ramo > Primeiros passos: Aula três; Aula quatro\n")
+        append("- Ramo principal > Sub-ramo > Assunto seguinte: Aula cinco; Aula seis\n")
+        append("- Ramo irmão > Módulo: Aula sete; Aula oito\n")
+        append("- Ramo posterior > Módulo avançado: Aula nove; Aula dez\n")
+        append("Cada linha é o caminho ramo > sub-ramo > módulo; nome de ")
+        append("ramo/módulo é o assunto (\"Ritmo e batida\"), nunca \"Módulo 1\".")
+    }
+
+    /**
+     * Lê o mapeamento da IA (CURSO + ESTRUTURA em árvore), tolerando
+     * markdown/acentos. Null = nada utilizável; nada do que existe é apagado.
+     */
+    fun parseCategoryPlan(text: String, fallbackTitle: String = ""): CoursePlan? {
+        var course = ""
+        var branches = listOf<PlannedBranch>()
+        var section = ""
+        for (raw in text.lines()) {
+            val line = raw.trim().trim('*', '#', '`', ' ')
+                .replace(Regex("^[-•]\\s*"), "").trim()
+            if (line.isEmpty()) continue
+            val norm = TutorialLogic.normalize(line).trimEnd(':')
+            when {
+                norm == "estrutura" -> { section = "estrutura"; continue }
+                norm == "topicos" || norm == "capitulos" -> { section = "topicos"; continue }
+            }
+            if (norm.startsWith("curso:")) {
+                course = line.substringAfter(':').trim().trim('*', '`', '"', ' ')
+                continue
+            }
+            if (section == "estrutura" && line.contains(':')) {
+                val segments = line.substringBefore(':').split('>', '›', '»')
+                    .map { CourseLogic.cleanBranchTitle(it.trim().trim('*', '`', ' ')) }
+                    .filter { it.isNotEmpty() }
+                if (segments.isEmpty()) continue
+                val modTitle = CourseLogic.cleanModuleTitle(segments.last())
+                val path = segments.dropLast(1)
+                val lessons = line.substringAfter(':').split(';', ',')
+                    .map { CourseLogic.cleanLessonTitle(it.trim().trim('*', '`', '.', ' ')) }
+                    .filter { it.length >= 2 }.distinct()
+                if (lessons.isNotEmpty()) {
+                    branches = insertCategoryModule(branches, path,
+                        PlannedModule(modTitle,
+                            lessons.map { PlannedLesson(it, AiLogic.lessonKeywords(it)) }))
+                }
+            }
+        }
+        val title = course.ifEmpty { fallbackTitle.trim() }
+        if (title.isEmpty() || branches.isEmpty()) return null
+        val rawPlan = CoursePlan(
+            id = AiLogic.courseIdFor(title),
+            title = title,
+            matchKeywords = listOf(TutorialLogic.normalize(title)),
+            branches = branches)
+        return CourseLogic.normalizeAiPlans(listOf(rawPlan)).first()
+    }
+
+    private fun insertCategoryModule(branches: List<PlannedBranch>, path: List<String>,
+                                     module: PlannedModule): List<PlannedBranch> {
+        if (path.isEmpty()) {
+            val rootIdx = branches.indexOfFirst { it.title.isBlank() }
+            return if (rootIdx >= 0) branches.mapIndexed { i, branch ->
+                if (i == rootIdx) branch.copy(modules = branch.modules + module) else branch
+            } else branches + PlannedBranch("", modules = listOf(module))
+        }
+        val head = path.first()
+        val idx = branches.indexOfFirst {
+            TutorialLogic.normalize(it.title) == TutorialLogic.normalize(head)
+        }
+        return if (idx >= 0) branches.mapIndexed { i, branch ->
+            if (i != idx) branch else if (path.size == 1)
+                branch.copy(modules = branch.modules + module)
+            else branch.copy(children =
+                insertCategoryModule(branch.children, path.drop(1), module))
+        } else branches + PlannedBranch(
+            title = head,
+            keywords = listOf(TutorialLogic.normalize(head)),
+            modules = if (path.size == 1) listOf(module) else emptyList(),
+            children = if (path.size == 1) emptyList()
+                else insertCategoryModule(emptyList(), path.drop(1), module))
     }
 }

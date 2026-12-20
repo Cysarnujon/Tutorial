@@ -66,7 +66,19 @@ class MainActivity : Activity() {
     private var onCourses = false
     private var coursesReturnToResult = false
     private val expandedCourses = mutableSetOf<String>()
+    private val expandedBranches = mutableSetOf<String>()
+    private val expandedModules = mutableSetOf<String>()
     private lateinit var coursesContainer: LinearLayout
+    private var coursesGeneration = 0
+    private var onAiAssistant = false
+    private var aiReturnToResult = false
+    private var voiceForAi = false
+    private lateinit var aiChatBox: LinearLayout
+    private lateinit var aiChatScroll: ScrollView
+    private lateinit var aiField: EditText
+    private val aiMessages = mutableListOf<Pair<String, String>>()
+    private var mappingCategory: String? = null
+    private var placementGeneration = 0
     /** Tema da pesquisa em andamento: vira o curso do vídeo salvo. */
     private var pendingTopic = ""
     private var openingSearchVideoId: String? = null
@@ -81,19 +93,46 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         tutorials = TutorialStore.loadTutorials(this)
         aiPlans = TutorialStore.loadAiPlans(this)
-        // Migração: cursos duplicados da mesma matéria (nomes variantes da
-        // IA) se fundem num curso só, completo, sem perder vídeo/concluído.
-        val (migratedTutorials, migratedPlans) =
-            CourseLogic.migrateCourses(tutorials, aiPlans)
-        if (migratedTutorials != tutorials || migratedPlans != aiPlans) {
-            tutorials = migratedTutorials.toMutableList()
-            aiPlans = migratedPlans.toMutableList()
-            TutorialStore.saveTutorials(this, tutorials)
-            TutorialStore.saveAiPlans(this, aiPlans)
-        }
         done = TutorialStore.doneSet(this)
-        // Abre na tela inicial; resultado só depois da pesquisa.
+        // Abre na tela inicial; resultado só depois da pesquisa. A
+        // migração/fusão da árvore (211+ aulas) roda fora da thread
+        // principal: antes ela travava a abertura do app.
         showHome()
+        scheduleMigration(tutorials.toList(), aiPlans.toList())
+    }
+
+    /**
+     * Migração em segundo plano: cursos duplicados da mesma matéria se
+     * fundem num só, completo, sem perder vídeo/capítulos/concluído.
+     * Se o usuário salvar algo enquanto ela roda, roda de novo sobre o
+     * estado atual — nada do que ele fez é sobrescrito.
+     */
+    private fun scheduleMigration(snapshotTutorials: List<Tutorial>,
+                                  snapshotPlans: List<CoursePlan>) {
+        Thread {
+            val (migratedTutorials, migratedPlans) =
+                CourseLogic.migrateCourses(snapshotTutorials, snapshotPlans)
+            runOnUiThread {
+                val unchanged = tutorials.size == snapshotTutorials.size &&
+                    tutorials.indices.all { tutorials[it] === snapshotTutorials[it] } &&
+                    aiPlans.size == snapshotPlans.size &&
+                    aiPlans.indices.all { aiPlans[it] === snapshotPlans[it] }
+                if (!unchanged) {
+                    scheduleMigration(tutorials.toList(), aiPlans.toList())
+                    return@runOnUiThread
+                }
+                if (migratedTutorials != tutorials || migratedPlans != aiPlans) {
+                    val currentId = current?.id
+                    tutorials = migratedTutorials.toMutableList()
+                    aiPlans = migratedPlans.toMutableList()
+                    if (currentId != null)
+                        current = tutorials.firstOrNull { it.id == currentId } ?: current
+                    TutorialStore.saveTutorials(this, tutorials)
+                    TutorialStore.saveAiPlans(this, aiPlans)
+                    if (onCourses) renderCoursesAsync()
+                }
+            }
+        }.start()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -222,6 +261,7 @@ class MainActivity : Activity() {
     private fun showHome() {
         onHome = true
         onCourses = false
+        onAiAssistant = false
         onSearchResults = false
         openingSearchVideoId = null
         playerLoadGeneration++
@@ -293,9 +333,10 @@ class MainActivity : Activity() {
             background = rounded(card, 24, accent); setPadding(dp(6), 0, dp(3), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
         }
-        // A lupa é botão de verdade (antes era só desenho, sem clique).
-        row.addView(iconButton(IconKind.SEARCH, "Pesquisar", boxed = false,
-            touchDp = 40, iconDp = 19) { submitSearch() }.apply {
+        // No lugar da lupa, o ícone de IA: abre a conversa com a IA para
+        // mandar mensagem, perguntar e pedir para ela fazer coisas no app.
+        row.addView(iconButton(IconKind.AI, "Conversar com a IA", boxed = false,
+            touchDp = 40, iconDp = 21) { showAiAssistant() }.apply {
             layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT)
         })
         searchField = EditText(this).apply {
@@ -321,7 +362,7 @@ class MainActivity : Activity() {
         row.addView(searchField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         row.addView(iconButton(IconKind.MIC, "Pesquisar por voz", boxed = false,
             touchDp = 44) {
-            voiceForSearch = true; startVoice()
+            voiceForSearch = true; voiceForAi = false; startVoice()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT)
                 .apply { marginStart = dp(2) }
@@ -416,6 +457,7 @@ class MainActivity : Activity() {
         pendingTopic = topic
         onHome = false
         onCourses = false
+        onAiAssistant = false
         onSearchResults = true
         openingSearchVideoId = null
         playerLoadGeneration++
@@ -522,7 +564,7 @@ class MainActivity : Activity() {
                             tutorials[idx] = updated
                             TutorialStore.saveTutorials(this, tutorials)
                             if (current?.id == t.id) current = updated
-                            if (onCourses) renderCourses()
+                            if (onCourses) renderCoursesAsync()
                             else if (current?.id == t.id && ::content.isInitialized) renderContent()
                             // Com o título real e chave ativa, a IA já faz os
                             // tópicos e reconhece o curso deste vídeo salvo.
@@ -590,26 +632,39 @@ class MainActivity : Activity() {
             // Transcrição de verdade: legenda pública do vídeo com tempos,
             // quando ele tem uma acessível. Sem legenda, estimado pelo
             // título/descrição — e a tela avisa, sem fingir precisão.
+            // A fusão da árvore também roda aqui fora: na thread principal
+            // ela travava a tela com curso de 211+ aulas.
             val fetched = CaptionClient.fetchTranscript(t.videoId)
             val transcript = fetched?.let {
                 CaptionLogic.formatForPrompt(it.segments)
             } ?: ""
             val fullDescription = description.ifBlank { fetched?.description ?: "" }
             val result = try {
-                Result.success(AiClient.recognize(provider, key, t,
-                    fullDescription, existingPlan, transcript) to
-                    (transcript.isNotBlank()))
+                val rec = AiClient.recognize(provider, key, t,
+                    fullDescription, existingPlan, transcript)
+                // Um curso só por assunto maior: funde com o que já existe
+                // do mesmo campo e expande a árvore para cima e para os lados.
+                val merged = CourseLogic.mergeAiPlan(existingPlan, rec.plan)
+                val mergedModuleIdx = merged.modules.indexOfFirst { mod ->
+                    mod.lessons.any {
+                        TutorialLogic.normalize(it.title) ==
+                            TutorialLogic.normalize(rec.lessonTitle)
+                    }
+                }
+                val mergedModule = merged.modules.getOrNull(mergedModuleIdx)?.title
+                    ?: rec.moduleTitle
+                val mergedBranch = merged.moduleBranchPaths
+                    .getOrNull(mergedModuleIdx)?.joinToString(" > ")
+                    ?: rec.branchTitle
+                Result.success(Triple(rec, merged,
+                    Triple(mergedModule, mergedBranch, transcript.isNotBlank())))
             } catch (e: Exception) {
                 Result.failure(e)
             }
             runOnUiThread {
                 if (generatingTopicsId == t.id) generatingTopicsId = null
-                result.onSuccess { (rec, usedTranscript) ->
-                    // Um curso só por assunto maior: funde com o que já
-                    // existe do mesmo campo (mesmo com nome variante ou
-                    // ferramenta irmã) e expande a árvore para cima e
-                    // para os lados com o conteúdo relacionado novo.
-                    val merged = CourseLogic.mergeAiPlan(existingPlan, rec.plan)
+                result.onSuccess { (rec, merged, extra) ->
+                    val (mergedModule, mergedBranch, usedTranscript) = extra
                     aiPlans.removeAll {
                         CourseLogic.subjectKey(it.title) ==
                             CourseLogic.subjectKey(merged.title) ||
@@ -620,17 +675,6 @@ class MainActivity : Activity() {
                     }
                     aiPlans.add(0, merged)
                     TutorialStore.saveAiPlans(this, aiPlans)
-                    val mergedModuleIdx = merged.modules.indexOfFirst { mod ->
-                        mod.lessons.any {
-                            TutorialLogic.normalize(it.title) ==
-                                TutorialLogic.normalize(rec.lessonTitle)
-                        }
-                    }
-                    val mergedModule = merged.modules.getOrNull(mergedModuleIdx)?.title
-                        ?: rec.moduleTitle
-                    val mergedBranch = merged.moduleBranchPaths
-                        .getOrNull(mergedModuleIdx)?.joinToString(" > ")
-                        ?: rec.branchTitle
                     val idx = tutorials.indexOfFirst { it.id == t.id }
                     if (idx >= 0) {
                         val old = tutorials[idx]
@@ -661,7 +705,7 @@ class MainActivity : Activity() {
                 }.onFailure { e ->
                     toast(e.message ?: "A IA não conseguiu gerar os tópicos.")
                 }
-                if (onCourses) renderCourses()
+                if (onCourses) renderCoursesAsync()
                 else if (current?.id == t.id && ::content.isInitialized && !onHome)
                     renderContent()
             }
@@ -678,6 +722,7 @@ class MainActivity : Activity() {
     private fun showResult() {
         onHome = false
         onCourses = false
+        onAiAssistant = false
         onSearchResults = false
         openingSearchVideoId = null
         searchResultsWebView?.destroy()
@@ -823,7 +868,7 @@ class MainActivity : Activity() {
         }
         row.addView(questionField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         row.addView(iconButton(IconKind.MIC, "Falar pergunta", boxed = false,
-            touchDp = 44) { voiceForSearch = false; startVoice() }.apply {
+            touchDp = 44) { voiceForSearch = false; voiceForAi = false; startVoice() }.apply {
             layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT)
                 .apply { marginStart = dp(2) }
         })
@@ -867,23 +912,38 @@ class MainActivity : Activity() {
             return
         }
         // Lugar da aula na hierarquia do curso; tocar abre Meus cursos.
-        CourseLogic.placementLabel(tutorials, t, aiPlans)?.let { place ->
-            content.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                isClickable = true; isFocusable = true
-                background = rounded(card, 10, stroke)
-                setPadding(dp(10), dp(7), dp(10), dp(7))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { bottomMargin = dp(10) }
-                addView(icon(IconKind.BOOKMARK, 15, accent))
-                addView(oneLine(label(place, 12.5f, textMain, true))
-                    .apply { setPadding(dp(7), 0, 0, 0) },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(icon(IconKind.CHEVRON_DOWN, 15, textMuted))
-                setOnClickListener { showCourses(fromResult = true) }
-            })
+        // Calculado fora da thread principal (montar a árvore na tela do
+        // vídeo travava); a faixa aparece quando fica pronta.
+        val placementRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            isClickable = true; isFocusable = true
+            background = rounded(card, 10, stroke)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(10) }
+            addView(icon(IconKind.BOOKMARK, 15, accent))
+            addView(oneLine(label("", 12.5f, textMain, true))
+                .apply { setPadding(dp(7), 0, 0, 0) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(icon(IconKind.CHEVRON_DOWN, 15, textMuted))
+            setOnClickListener { showCourses(fromResult = true) }
         }
+        content.addView(placementRow)
+        val placementGen = ++placementGeneration
+        val placementTutorials = tutorials.toList()
+        val placementPlans = aiPlans.toList()
+        Thread {
+            val place = CourseLogic.placementLabel(placementTutorials, t, placementPlans)
+            runOnUiThread {
+                if (place != null && placementGen == placementGeneration &&
+                    current?.id == t.id && placementRow.parent != null) {
+                    (placementRow.getChildAt(1) as TextView).text = place
+                    placementRow.visibility = View.VISIBLE
+                }
+            }
+        }.start()
         // Botões visíveis: IA faz os tópicos/reconhece o curso, e o FOCO
         // pula enrolação/marketing/intro sozinho quando ligado.
         val generating = generatingTopicsId == t.id
@@ -1273,8 +1333,11 @@ class MainActivity : Activity() {
         if (requestCode == 42 && resultCode == RESULT_OK) {
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!text.isNullOrEmpty()) {
-                if (voiceForSearch) { searchField.setText(text); search(text) }
-                else { questionField.setText(text); askChatbot() }
+                when {
+                    voiceForAi -> { aiField.setText(text); sendAiMessage() }
+                    voiceForSearch -> { searchField.setText(text); search(text) }
+                    else -> { questionField.setText(text); askChatbot() }
+                }
             }
         }
     }
@@ -1353,6 +1416,7 @@ class MainActivity : Activity() {
     private fun showCourses(fromResult: Boolean) {
         onHome = false
         onSearchResults = false
+        onAiAssistant = false
         onCourses = true
         coursesReturnToResult = fromResult && current != null
         openingSearchVideoId = null
@@ -1379,7 +1443,17 @@ class MainActivity : Activity() {
         root.addView(header)
         root.addView(label("Cada vídeo salvo vira uma aula na árvore do assunto maior: " +
             "ramos, módulos e aulas na ordem de aprendizado.",
-            12.5f, textMuted).apply { setPadding(dp(14), 0, dp(14), dp(8)) })
+            12.5f, textMuted).apply { setPadding(dp(14), 0, dp(14), dp(4)) })
+        // Mapeamento completo da categoria principal, do início ao fim.
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(14), dp(2), dp(14), dp(8))
+            addView(iconChip(IconKind.AI, "Mapear categoria com IA", 12.5f,
+                filled = true) { showMapCategoryDialog() }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
+            })
+        })
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         coursesContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), dp(14))
@@ -1389,82 +1463,250 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         root.requestApplyInsets()
-        // Abre expandido o curso da aula atual (ou o primeiro).
-        if (expandedCourses.isEmpty()) {
-            val courses = CourseLogic.buildCourses(tutorials, aiPlans)
-            val currentCourse = courses.firstOrNull { c ->
-                c.modules.any { m -> m.lessons.any { it.tutorial?.id == current?.id } }
-            } ?: courses.firstOrNull()
-            currentCourse?.let { expandedCourses += it.id }
-        }
-        renderCourses()
+        renderCoursesAsync()
     }
 
     private fun leaveCourses() {
         if (coursesReturnToResult && current != null) showResult() else showHome()
     }
 
-    private fun renderCourses() {
-        if (!::coursesContainer.isInitialized) return
-        coursesContainer.removeAllViews()
-        for (course in CourseLogic.buildCourses(tutorials, aiPlans)) {
-            val open = course.id in expandedCourses
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = rounded(card, 14, if (open) accent else stroke)
-                setPadding(dp(12), dp(11), dp(12), dp(11))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = dp(10) }
+    /**
+     * Monta os cursos fora da thread principal e só desenha os
+     * cabeçalhos: ramo, módulo e aulas só são montados quando abertos.
+     * Antes, abrir Meus cursos criava as 211+ linhas de aula de uma vez
+     * (e remontava tudo a cada toque) — era a travada.
+     */
+    private fun renderCoursesAsync() {
+        if (!::coursesContainer.isInitialized || !onCourses) return
+        val generation = ++coursesGeneration
+        val snapshotTutorials = tutorials.toList()
+        val snapshotPlans = aiPlans.toList()
+        if (coursesContainer.childCount == 0) {
+            coursesContainer.addView(label("Carregando cursos...", 13f, textMuted)
+                .apply { setPadding(0, dp(12), 0, 0) })
+        }
+        Thread {
+            val courses = CourseLogic.buildCourses(snapshotTutorials, snapshotPlans)
+            runOnUiThread {
+                if (!onCourses || generation != coursesGeneration ||
+                    !::coursesContainer.isInitialized) return@runOnUiThread
+                // Abre expandido o curso da aula atual (ou o primeiro) e o
+                // caminho até ela, sem montar o resto da árvore.
+                if (expandedCourses.isEmpty()) {
+                    val currentCourse = courses.firstOrNull { c ->
+                        c.modules.any { m -> m.lessons.any { it.tutorial?.id == current?.id } }
+                    } ?: courses.firstOrNull()
+                    currentCourse?.let { course ->
+                        expandedCourses += course.id
+                        expandPathToCurrent(course)
+                    }
+                }
+                renderCourseHeaders(courses)
             }
-            val head = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                isClickable = true; isFocusable = true
-                setOnClickListener {
-                    if (open) expandedCourses -= course.id else expandedCourses += course.id
-                    renderCourses()
+        }.start()
+    }
+
+    /** Marca expandidos só os ramos/módulo do caminho até a aula atual. */
+    private fun expandPathToCurrent(course: CourseView) {
+        val currentId = current?.id ?: return
+        fun walk(branch: CourseBranchView, path: List<String>): Boolean {
+            val here = if (branch.title.isBlank()) path else path + branch.title
+            for (mod in branch.modules) {
+                if (mod.lessons.any { it.tutorial?.id == currentId }) {
+                    var prefix = course.id
+                    for (segment in here) {
+                        prefix += "|" + segment
+                        expandedBranches += prefix
+                    }
+                    expandedModules += prefix + "|M:" + mod.title
+                    return true
                 }
             }
-            head.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(oneLine(label("Curso ${course.title}", 15.5f, textMain, true)))
-                addView(label(
-                    "${course.savedCount} de ${course.plannedCount} aulas com vídeo salvo",
-                    12f, textMuted).apply { setPadding(0, dp(3), 0, 0) })
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            head.addView(icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN, 18, textMuted))
-            box.addView(head)
-            if (open) for (branch in course.branches) addBranchView(box, branch, 0)
-            coursesContainer.addView(box)
+            return branch.branches.any { walk(it, here) }
         }
+        course.branches.any { walk(it, emptyList()) }
+    }
+
+    private fun renderCourseHeaders(courses: List<CourseView>) {
+        coursesContainer.removeAllViews()
+        for (course in courses) coursesContainer.addView(courseBox(course))
+    }
+
+    /** Caixa do curso: cabeçalho sempre; ramos só quando aberto. */
+    private fun courseBox(course: CourseView): LinearLayout {
+        var open = course.id in expandedCourses
+        var childrenBuilt = false
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(card, 14, if (open) accent else stroke)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10) }
+        }
+        val childrenBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (open) View.VISIBLE else View.GONE
+        }
+        fun buildChildren() {
+            if (childrenBuilt) return
+            childrenBuilt = true
+            childrenBox.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, dp(2))
+                addView(iconChip(IconKind.AI,
+                    "Mapear esta categoria do início ao fim", 12f) {
+                    mapCategoryWithAi(course.title)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+                })
+            })
+            for (branch in course.branches)
+                childrenBox.addView(branchView(course.id, branch, 0, course.id))
+        }
+        val chevron = icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN,
+            18, textMuted)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            isClickable = true; isFocusable = true
+            setOnClickListener {
+                open = !open
+                if (open) { expandedCourses += course.id; buildChildren() }
+                else expandedCourses -= course.id
+                childrenBox.visibility = if (open) View.VISIBLE else View.GONE
+                box.background = rounded(card, 14, if (open) accent else stroke)
+                chevron.setKind(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN)
+            }
+        }
+        head.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(oneLine(label("Curso ${course.title}", 15.5f, textMain, true)))
+            addView(label(
+                "${course.savedCount} de ${course.plannedCount} aulas com vídeo salvo",
+                12f, textMuted).apply { setPadding(0, dp(3), 0, 0) })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(chevron)
+        box.addView(head)
+        box.addView(childrenBox)
+        if (open) buildChildren()
+        return box
     }
 
     /**
-     * Árvore do curso na tela: assunto maior expansível -> ramos (com os
-     * irmãos ao lado) -> módulos -> aulas numeradas dentro de cada ramo.
-     * Recuo por nível para enxergar o que está acima/abaixo de quê.
+     * Ramo preguiçoso: cabeçalho tocável; filhos e módulos só são
+     * montados na primeira abertura, e fechar só esconde (sem remontar).
      */
-    private fun addBranchView(box: LinearLayout, branch: CourseBranchView, depth: Int) {
-        if (branch.title.isNotBlank()) {
-            box.addView(label(branch.title,
-                if (depth == 0) 14f else 13f,
-                if (depth == 0) accent else textMain, true)
-                .apply { setPadding(dp(depth * 14), dp(if (depth == 0) 15 else 11), 0, dp(1)) })
+    private fun branchView(courseId: String, branch: CourseBranchView,
+                           depth: Int, parentKey: String): LinearLayout {
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (branch.title.isBlank()) {
+            // Módulos direto no curso: cabeçalhos de módulo, aulas preguiçosas.
+            branch.modules.forEachIndexed { mi, mod ->
+                container.addView(moduleView(parentKey, mi, mod, depth))
+            }
+            for (child in branch.branches)
+                container.addView(branchView(courseId, child, depth, parentKey))
+            return container
         }
-        val childDepth = if (branch.title.isBlank()) depth else depth + 1
-        branch.modules.forEachIndexed { mi, mod ->
-            box.addView(label("Módulo ${mi + 1} — ${mod.title}", 12.5f, accent, true)
-                .apply { setPadding(dp(childDepth * 14), dp(11), 0, dp(2)) })
+        val key = parentKey + "|" + branch.title
+        var open = key in expandedBranches
+        var childrenBuilt = false
+        val childrenBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (open) View.VISIBLE else View.GONE
+        }
+        fun buildChildren() {
+            if (childrenBuilt) return
+            childrenBuilt = true
+            val childDepth = depth + 1
+            branch.modules.forEachIndexed { mi, mod ->
+                childrenBox.addView(moduleView(key, mi, mod, childDepth))
+            }
+            for (child in branch.branches)
+                childrenBox.addView(branchView(courseId, child, childDepth, key))
+        }
+        val lessonCount = branch.allModules.sumOf { it.lessons.size }
+        val savedCount = branch.allModules.sumOf { mod ->
+            mod.lessons.count { it.tutorial != null }
+        }
+        val chevron = icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN,
+            16, textMuted)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            isClickable = true; isFocusable = true
+            setPadding(dp(depth * 14), dp(if (depth == 0) 13 else 10), 0, dp(2))
+            setOnClickListener {
+                open = !open
+                if (open) { expandedBranches += key; buildChildren() }
+                else expandedBranches -= key
+                childrenBox.visibility = if (open) View.VISIBLE else View.GONE
+                chevron.setKind(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN)
+            }
+        }
+        head.addView(oneLine(label(branch.title,
+            if (depth == 0) 14f else 13f,
+            if (depth == 0) accent else textMain, true)),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(label("$savedCount/$lessonCount", 11f, textMuted))
+        head.addView(chevron.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
+        })
+        container.addView(head)
+        container.addView(childrenBox)
+        if (open) buildChildren()
+        return container
+    }
+
+    /** Módulo preguiçoso: as linhas de aula só nascem ao abrir o módulo. */
+    private fun moduleView(parentKey: String, moduleIndex: Int,
+                           mod: CourseModuleView, depth: Int): LinearLayout {
+        val key = parentKey + "|M:" + mod.title
+        var open = key in expandedModules
+        var lessonsBuilt = false
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val lessonsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (open) View.VISIBLE else View.GONE
+        }
+        fun buildLessons() {
+            if (lessonsBuilt) return
+            lessonsBuilt = true
             for (lesson in mod.lessons)
-                box.addView(lessonRow(lesson, indentDp = childDepth * 14))
+                lessonsBox.addView(lessonRow(lesson, indentDp = depth * 14))
         }
-        for (child in branch.branches) addBranchView(box, child, childDepth)
+        val savedCount = mod.lessons.count { it.tutorial != null }
+        val chevron = icon(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN,
+            15, textMuted)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            isClickable = true; isFocusable = true
+            setPadding(dp(depth * 14), dp(10), 0, dp(2))
+            setOnClickListener {
+                open = !open
+                if (open) { expandedModules += key; buildLessons() }
+                else expandedModules -= key
+                lessonsBox.visibility = if (open) View.VISIBLE else View.GONE
+                chevron.setKind(if (open) IconKind.CHEVRON_UP else IconKind.CHEVRON_DOWN)
+            }
+        }
+        head.addView(oneLine(label("Módulo ${moduleIndex + 1} — ${mod.title}",
+            12.5f, accent, true)),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(label("$savedCount/${mod.lessons.size}", 11f, textMuted))
+        head.addView(chevron.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
+        })
+        container.addView(head)
+        container.addView(lessonsBox)
+        if (open) buildLessons()
+        return container
     }
 
     /** Linha da aula: salva abre o player; sem vídeo, pesquisa o nome dela no app. */
     private fun lessonRow(lesson: CourseLesson, indentDp: Int = 0): LinearLayout {
         val saved = lesson.tutorial
-        val isDone = saved != null && CourseLogic.lessonDone(saved, done)
+        var isDone = saved != null && CourseLogic.lessonDone(saved, done)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             isClickable = true; isFocusable = true
@@ -1480,38 +1722,424 @@ class MainActivity : Activity() {
                 else showInternalSearch(lesson.searchQuery, topic = lesson.searchQuery)
             }
         }
-        // Concluído da aula: tocar marca/desmarca todos os capítulos dela.
+        val statusLabel = label("", 11.5f, textMuted).apply { setPadding(0, dp(3), 0, 0) }
+        fun refreshDone() {
+            statusLabel.text = when {
+                saved == null -> "Ainda sem vídeo — pesquisar"
+                isDone -> "Vídeo salvo · concluída"
+                else -> "Vídeo salvo"
+            }
+        }
+        // Concluído da aula: tocar marca/desmarca todos os capítulos dela,
+        // atualizando só esta linha (sem remontar a árvore inteira).
+        val checkIcon = IconView(this,
+            if (isDone) IconKind.CHECK_ON else IconKind.CHECK_OFF,
+            if (saved != null) textMuted else stroke).apply {
+            isClickable = false; isFocusable = false
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+        }
         row.addView(FrameLayout(this).apply {
             contentDescription = if (saved != null) "Marcar aula como concluída" else "Aula ainda sem vídeo"
             isClickable = saved != null; isFocusable = saved != null
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-            addView(IconView(this@MainActivity,
-                if (isDone) IconKind.CHECK_ON else IconKind.CHECK_OFF,
-                if (saved != null) textMuted else stroke).apply {
-                isClickable = false; isFocusable = false
-                layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
-            })
+            addView(checkIcon)
             if (saved != null) setOnClickListener {
                 val keys = saved.chapters.indices.map { "${saved.id}:$it" }
-                if (isDone) done.removeAll(keys.toSet()) else done.addAll(keys)
+                isDone = !isDone
+                if (isDone) done.addAll(keys) else done.removeAll(keys.toSet())
                 TutorialStore.saveDone(this@MainActivity, done)
-                renderCourses()
+                checkIcon.setKind(if (isDone) IconKind.CHECK_ON else IconKind.CHECK_OFF)
+                refreshDone()
             }
         })
         row.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(oneLine(label("Aula %02d — %s".format(lesson.number, lesson.title),
                 13.5f, if (saved != null) textMain else textMuted, saved != null)))
-            addView(label(
-                when {
-                    saved == null -> "Ainda sem vídeo — pesquisar"
-                    isDone -> "Vídeo salvo · concluída"
-                    else -> "Vídeo salvo"
-                }, 11.5f, textMuted).apply { setPadding(0, dp(3), 0, 0) })
+            addView(statusLabel)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        refreshDone()
         row.addView(icon(if (saved != null) IconKind.PLAY else IconKind.SEARCH, 18,
             if (saved != null) accent else textMuted))
         return row
+    }
+
+    /** Diálogo para mapear uma categoria principal do início ao fim. */
+    private fun showMapCategoryDialog() {
+        val categoryF = field("Categoria principal (ex.: Música, Programação, Violão)")
+        AlertDialog.Builder(this).setTitle("Mapear categoria com IA")
+            .setView(dialogBox(
+                label("A IA mapeia a categoria do início ao fim: árvore completa " +
+                    "do campo, do primeiro fundamento ao mais avançado, sem buraco.",
+                    13f, textMuted).apply { setLineSpacing(0f, 1.2f) },
+                categoryF))
+            .setPositiveButton("Mapear") { _, _ ->
+                val category = categoryF.text.toString().trim()
+                if (category.isEmpty()) toast("Digite a categoria para mapear.")
+                else mapCategoryWithAi(category)
+            }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    /**
+     * IA mapeia a categoria principal do início ao fim e guarda a árvore
+     * completa no aparelho, fundindo com o curso que já existe do mesmo
+     * campo (expandindo, sem apagar vídeo/capítulos/concluído).
+     * [onDone] recebe a mensagem de resultado (para a conversa com a IA).
+     */
+    private fun mapCategoryWithAi(category: String,
+                                  onDone: ((String) -> Unit)? = null) {
+        val (provider, key) = activeAi() ?: run {
+            val msg = "Cole sua chave Gemini ou NVIDIA para a IA mapear a categoria."
+            toast(msg); onDone?.invoke(msg); showAiSettings()
+            return
+        }
+        if (mappingCategory != null) {
+            val msg = "Já estou mapeando $mappingCategory. Espera terminar."
+            toast(msg); onDone?.invoke(msg)
+            return
+        }
+        mappingCategory = category
+        toast("Mapeando $category do início ao fim com a IA...")
+        val snapshotPlans = aiPlans.toList()
+        Thread {
+            // Curso que já existe do campo: árvore da IA guardada ou mapa
+            // pronto — a IA reusa e completa, sem criar curso separado.
+            val existingAi = CourseLogic.normalizeAiPlans(snapshotPlans)
+                .firstOrNull { plan ->
+                    CourseLogic.subjectKey(plan.title) ==
+                        CourseLogic.subjectKey(category) ||
+                        CourseLogic.branchTitles(plan).any {
+                            CourseLogic.subjectKey(it) ==
+                                CourseLogic.subjectKey(category)
+                        }
+                }
+            val existing = existingAi ?: CourseLogic.knownSubjectOf(category)
+            val result = try {
+                val incoming = AiClient.mapCategory(provider, key, category, existing)
+                // Fusão pesada fora da tela.
+                Result.success(CourseLogic.mergeAiPlan(existing, incoming))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            runOnUiThread {
+                mappingCategory = null
+                result.onSuccess { merged ->
+                    aiPlans.removeAll {
+                        CourseLogic.subjectKey(it.title) ==
+                            CourseLogic.subjectKey(merged.title) ||
+                            CourseLogic.branchTitles(merged).any { branch ->
+                                CourseLogic.subjectKey(branch) ==
+                                    CourseLogic.subjectKey(it.title)
+                            }
+                    }
+                    aiPlans.add(0, merged)
+                    TutorialStore.saveAiPlans(this, aiPlans)
+                    val lessons = merged.modules.sumOf { it.lessons.size }
+                    val msg = "Categoria mapeada do início ao fim: Curso " +
+                        "${merged.title}, $lessons aulas na árvore completa."
+                    toast(msg)
+                    onDone?.invoke(msg)
+                    if (onCourses) renderCoursesAsync()
+                }.onFailure { e ->
+                    val msg = e.message ?: "A IA não conseguiu mapear a categoria."
+                    toast(msg)
+                    onDone?.invoke(msg)
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * Conversa com a IA pelo ícone no lugar da lupa: mandar mensagem,
+     * perguntar e pedir para ela fazer alguma coisa no app (mapear a
+     * categoria, montar curso, gerar tópicos, pesquisar, abrir aula).
+     */
+    private fun showAiAssistant() {
+        aiReturnToResult = !onHome && current != null && !onCourses
+        onHome = false
+        onCourses = false
+        onSearchResults = false
+        onAiAssistant = true
+        openingSearchVideoId = null
+        playerLoadGeneration++
+        if (::webView.isInitialized) webView.loadUrl("about:blank")
+        searchResultsWebView?.destroy()
+        searchResultsWebView = null
+        val root = rootLayout()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(14), dp(4))
+        }
+        header.addView(iconButton(IconKind.BACK, "Voltar", boxed = false) {
+            leaveAiAssistant()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = 0 })
+        header.addView(icon(IconKind.AI, 22, accent))
+        header.addView(oneLine(label("IA do TutorialAI", 17f, textMain, true))
+            .apply { setPadding(dp(7), 0, 0, 0) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
+        root.addView(label("Mande mensagem, pergunte ou peça para ela fazer algo: " +
+            "\"mapeia a categoria música\", \"monta um curso de violão\", " +
+            "\"gera os tópicos desse vídeo\", \"acha a aula de mixagem\".",
+            12.5f, textMuted).apply {
+                setPadding(dp(14), 0, dp(14), dp(8)); setLineSpacing(0f, 1.2f)
+            })
+        // Atalhos rápidos dos pedidos mais comuns.
+        val quickScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(14), 0, dp(14), dp(8))
+        }
+        val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("Mapeia a categoria música", "Monta um curso de violão",
+            "Gera os tópicos desse vídeo", "Acha a aula de mixagem")
+            .forEach { suggestion ->
+                quick.addView(smallButton(suggestion, 12f) {
+                    aiField.setText(suggestion); sendAiMessage()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+                        .apply { marginEnd = dp(6) }
+                })
+            }
+        quickScroll.addView(quick)
+        root.addView(quickScroll)
+
+        aiChatBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(2), dp(14), dp(10))
+        }
+        aiChatScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        aiChatScroll.addView(aiChatBox)
+        root.addView(aiChatScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (aiMessages.isEmpty()) {
+            aiMessages += "IA" to if (activeAi() == null)
+                "Oi! Para eu conversar e fazer coisas no app, cole sua chave " +
+                    "Gemini ou NVIDIA no ícone de pessoa, em IA do chatbot."
+            else "Oi! Pergunte qualquer coisa ou peça: mapear uma categoria " +
+                "do início ao fim, montar um curso, gerar os tópicos do vídeo, " +
+                "pesquisar ou abrir uma aula."
+        }
+        for ((who, text) in aiMessages) addAiBubble(who, text, scroll = false)
+        aiChatScroll.post { aiChatScroll.fullScroll(View.FOCUS_DOWN) }
+
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(12))
+            setBackgroundColor(bg)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(card, 24, accent); setPadding(dp(6), 0, dp(3), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        row.addView(iconButton(IconKind.AI, "IA do TutorialAI", boxed = false,
+            touchDp = 40, iconDp = 21) {
+            if (::aiField.isInitialized) showKeyboard(aiField)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT)
+        })
+        aiField = EditText(this).apply {
+            hint = "Mensagem para a IA..."
+            setHintTextColor(textMuted); setTextColor(textMain); textSize = 13.5f
+            includeFontPadding = false; background = null
+            setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_SEND
+            setPadding(dp(2), 0, dp(4), 0)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND ||
+                    actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_DONE) {
+                    sendAiMessage(); true
+                } else false
+            }
+            setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
+                    sendAiMessage(); true
+                } else false
+            }
+        }
+        row.addView(aiField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        row.addView(iconButton(IconKind.MIC, "Falar com a IA", boxed = false,
+            touchDp = 44) {
+            voiceForAi = true; voiceForSearch = false; startVoice()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT)
+                .apply { marginStart = dp(2) }
+        })
+        row.addView(sendButton("Enviar para a IA") { sendAiMessage() })
+        bottom.addView(row)
+        root.addView(bottom)
+        setContentView(root)
+        root.requestApplyInsets()
+    }
+
+    private fun leaveAiAssistant() {
+        if (aiReturnToResult && current != null) showResult() else showHome()
+    }
+
+    /** Bolha da conversa com a IA, acrescentada sem remontar a tela. */
+    private fun addAiBubble(who: String, text: String, scroll: Boolean = true,
+                            actionLabel: String? = null,
+                            onAction: (() -> Unit)? = null) {
+        val mine = who == "Você"
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(if (mine) card2 else card, 12, stroke)
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(7) }
+        }
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            if (!mine) addView(icon(IconKind.AI, 14, accent))
+            addView(label(who, 10.5f, accent, true)
+                .apply { setPadding(if (mine) 0 else dp(5), 0, 0, 0) })
+        })
+        box.addView(label(text, 13.5f, textMain).apply {
+            setPadding(0, dp(3), 0, 0); setLineSpacing(0f, 1.2f)
+        })
+        if (actionLabel != null && onAction != null) {
+            box.addView(smallButton(actionLabel, 12.5f, selected = true) { onAction() }
+                .apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+                        .apply { topMargin = dp(8) }
+                })
+        }
+        aiChatBox.addView(box)
+        if (scroll) aiChatScroll.post { aiChatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun sendAiMessage() {
+        if (!::aiField.isInitialized) return
+        val request = aiField.text.toString().trim()
+        if (request.isEmpty()) {
+            toast("Digite uma mensagem ou toque no microfone")
+            showKeyboard(aiField)
+            return
+        }
+        hideKeyboard(aiField)
+        aiField.setText("")
+        aiMessages += "Você" to request
+        addAiBubble("Você", request)
+        val ai = activeAi()
+        if (ai == null) {
+            // Sem chave, explica onde colar — e pedido claro ainda pode
+            // abrir a configuração direto, sem fingir que executou.
+            val msg = "Sem chave eu não consigo conversar nem executar. " +
+                "Cole sua chave Gemini ou NVIDIA no ícone de pessoa, em IA do chatbot."
+            aiMessages += "IA" to msg
+            addAiBubble("IA", msg, actionLabel = "Colar minha chave") { showAiSettings() }
+            return
+        }
+        val (provider, key) = ai
+        addAiBubble("IA", "Pensando...")
+        val thinking = aiChatBox.getChildAt(aiChatBox.childCount - 1)
+        val snapshotTutorials = tutorials.toList()
+        val snapshotPlans = aiPlans.toList()
+        val currentTitle = current?.title ?: ""
+        Thread {
+            // Resumo dos cursos fora da tela (montar a árvore pode pesar).
+            val summary = try {
+                CourseLogic.buildCourses(snapshotTutorials, snapshotPlans)
+                    .joinToString("; ") {
+                        "${it.title} (${it.savedCount}/${it.plannedCount} aulas com vídeo)"
+                    }
+            } catch (e: Exception) { "" }
+            val reply = try {
+                val text = AiClient.chat(provider, key,
+                    AiAssistantLogic.buildAssistantPrompt(request, summary, currentTitle))
+                val parsed = AiAssistantLogic.parseAssistantReply(text)
+                // IA respondeu sem ação mas o pedido era claro: executa o pedido.
+                if (parsed.action == AiAction.None)
+                    AiAssistantLogic.localAction(request)
+                        ?.let { parsed.copy(action = it) } ?: parsed
+                else parsed
+            } catch (e: Exception) {
+                val local = AiAssistantLogic.localAction(request)
+                if (local != null) AiAssistantReply(
+                    "A IA não respondeu agora, mas entendi o pedido e vou executar.",
+                    local)
+                else AiAssistantReply(
+                    e.message ?: "A IA não respondeu. Tente de novo.", AiAction.None)
+            }
+            runOnUiThread {
+                if (thinking.parent == aiChatBox) aiChatBox.removeView(thinking)
+                aiMessages += "IA" to reply.answer
+                addAiBubble("IA", reply.answer)
+                executeAiAction(reply.action)
+            }
+        }.start()
+    }
+
+    /** Executa o que a IA decidiu (ou o pedido claro) dentro do app. */
+    private fun executeAiAction(action: AiAction) {
+        when (action) {
+            is AiAction.None -> Unit
+            is AiAction.MapCategory -> {
+                val msg = "Mapeando ${action.category} do início ao fim..."
+                aiMessages += "IA" to msg
+                addAiBubble("IA", msg)
+                mapCategoryWithAi(action.category) { result ->
+                    aiMessages += "IA" to result
+                    if (onAiAssistant) addAiBubble("IA", result,
+                        actionLabel = "Ver em Meus cursos") { showCourses(fromResult = false) }
+                }
+            }
+            is AiAction.GenerateTopics -> {
+                val t = current
+                if (t == null) {
+                    val msg = "Abra um vídeo primeiro e eu gero os tópicos dele."
+                    aiMessages += "IA" to msg
+                    addAiBubble("IA", msg)
+                } else {
+                    generateTopicsWithAi(t)
+                    openTutorial(t)
+                }
+            }
+            is AiAction.Search -> search(action.query)
+            is AiAction.Open -> openCourseOrLesson(action.query)
+        }
+    }
+
+    /** "Acha a aula de mixagem" / "abre o curso de música", sem travar a tela. */
+    private fun openCourseOrLesson(query: String) {
+        val snapshotTutorials = tutorials.toList()
+        val snapshotPlans = aiPlans.toList()
+        Thread {
+            val courses = CourseLogic.buildCourses(snapshotTutorials, snapshotPlans)
+            val normQuery = TutorialLogic.normalize(query)
+            val words = TutorialLogic.wordsOf(normQuery).filter { it.length > 2 }
+            fun score(text: String): Int {
+                val norm = TutorialLogic.normalize(text)
+                return words.count { norm.contains(it) } +
+                    if (norm.contains(normQuery)) 3 else 0
+            }
+            val course = courses.maxByOrNull { score(it.title) }
+                ?.takeIf { score(it.title) > 0 }
+            var bestLesson: CourseLesson? = null
+            var bestScore = 0
+            for (c in courses) for (mod in c.modules) for (lesson in mod.lessons) {
+                val lessonScore = score(lesson.title) * 2 + score(mod.title) +
+                    score(lesson.branchTitle)
+                if (lessonScore > bestScore) { bestScore = lessonScore; bestLesson = lesson }
+            }
+            runOnUiThread {
+                val lesson = bestLesson
+                when {
+                    lesson?.tutorial != null && bestScore >= 2 ->
+                        openTutorial(lesson.tutorial)
+                    lesson != null && bestScore >= 2 ->
+                        showInternalSearch(lesson.searchQuery, topic = lesson.searchQuery)
+                    course != null -> {
+                        expandedCourses += course.id
+                        showCourses(fromResult = false)
+                    }
+                    else -> search(query)
+                }
+            }
+        }.start()
     }
 
     private fun showHistory() {
@@ -1625,6 +2253,7 @@ class MainActivity : Activity() {
             if (results != null && results.canGoBack()) results.goBack() else showHome()
             return
         }
+        if (onAiAssistant) { leaveAiAssistant(); return }
         if (onCourses) { leaveCourses(); return }
         if (!onHome) { showHome(); return }
         super.onBackPressed()
@@ -1641,11 +2270,13 @@ class MainActivity : Activity() {
 enum class IconKind {
     ROBOT, ROBOT_BIG, PERSON, HISTORY, BOOKMARK, MORE, BACK, SEARCH, MIC, SEND,
     BULB, PYTHON, PALETTE, BOLT, PLAY, CHEVRON_UP, CHEVRON_DOWN,
-    CHECK_ON, CHECK_OFF, FOCUS
+    CHECK_ON, CHECK_OFF, FOCUS, AI
 }
 
-class IconView(context: Context, private val kind: IconKind,
+class IconView(context: Context, private var kind: IconKind,
                private val tint: Int = Color.parseColor("#C7D2E4")) : View(context) {
+    /** Troca o desenho no lugar (chevron/concluído) sem remontar a tela. */
+    fun setKind(newKind: IconKind) { kind = newKind; invalidate() }
     private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.FILL
     }
@@ -1707,6 +2338,30 @@ class IconView(context: Context, private val kind: IconKind,
                     moveTo(15f, 4.5f); lineTo(7.5f, 12f); lineTo(15f, 19.5f)
                 }
                 canvas.drawPath(p, stroke)
+            }
+            IconKind.AI -> {
+                // Sparkles de IA desenhados: estrela de 4 pontas + menor.
+                fill.color = Color.parseColor("#38BDF8")
+                val big = android.graphics.Path().apply {
+                    moveTo(10f, 2.6f)
+                    quadTo(10.8f, 8.2f, 16.4f, 9f)
+                    quadTo(10.8f, 9.8f, 10f, 15.4f)
+                    quadTo(9.2f, 9.8f, 3.6f, 9f)
+                    quadTo(9.2f, 8.2f, 10f, 2.6f)
+                    close()
+                }
+                canvas.drawPath(big, fill)
+                fill.color = Color.parseColor("#BAE6FD")
+                val small = android.graphics.Path().apply {
+                    moveTo(18.6f, 13.2f)
+                    quadTo(19.1f, 16.7f, 22.4f, 17.2f)
+                    quadTo(19.1f, 17.7f, 18.6f, 21.2f)
+                    quadTo(18.1f, 17.7f, 14.8f, 17.2f)
+                    quadTo(18.1f, 16.7f, 18.6f, 13.2f)
+                    close()
+                }
+                canvas.drawPath(small, fill)
+                canvas.drawCircle(19.2f, 5.4f, 1.25f, fill)
             }
             IconKind.SEARCH -> {
                 stroke.color = tint

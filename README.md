@@ -45,6 +45,20 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   tela avisa ("sem legenda, tópicos estimados"). Na tela do vídeo há o
   botão **Gerar tópicos com IA**. Sem chave, nada muda e o app não fica
   pedindo chave: valem as regras.
+- **Ícone de IA no lugar da lupa** na barra de pesquisa: abre a conversa
+  com a IA para mandar mensagem, perguntar qualquer coisa e pedir para
+  ela **fazer coisas no app** — "mapeia a categoria música", "monta um
+  curso de violão", "gera os tópicos desse vídeo", "acha a aula de
+  mixagem", "pesquisa vídeos de ..." — com microfone e atalhos rápidos.
+  A IA responde e executa o que é executável (mapear, gerar tópicos,
+  pesquisar, abrir curso/aula). Sem chave, explica onde colar a chave.
+- **Mapear categoria com IA** (botão em Meus cursos, dentro de cada
+  curso ou pedindo no ícone de IA): a IA faz o mapeamento da categoria
+  principal **do início ao fim** — árvore completa do campo, do primeiro
+  fundamento ao nível mais avançado, com pré-requisitos antes, ramos
+  irmãos ao lado e próximos passos depois, sem buraco, podendo passar
+  de 100 aulas. A estrutura fica guardada no aparelho, funde com o curso
+  que já existe do mesmo campo e continua expandindo com vídeos novos.
 - **Botão FOCO** na tela do vídeo (ícone de alvo desenhado, ao lado de
   gerar tópicos): ligado, o player pula sozinho os trechos "Pular" e vai
   direto ao conteúdo, com aviso curto "Pulando propaganda...";
@@ -87,7 +101,11 @@ responde pelo conteúdo do tutorial (e com IA opcional).
   ("Música · Produção Musical · DAWs · FL Studio · Ritmo e batida
   · Aula 07"). Cursos antigos/duplicados se fundem e migram
   automaticamente ao abrir o app, sem perder vídeo, capítulos nem
-  concluído.
+  concluído. A tela é **preguiçosa**: só cabeçalhos de curso aparecem;
+  ramo, módulo e linhas de aula só são montados ao abrir, fechar só
+  esconde, e marcar concluído atualiza só aquela linha. Migração, fusão
+  e montagem da árvore rodam fora da thread principal, com cache da
+  árvore montada — curso de 200+ aulas não trava mais a tela.
 - Tutorial de exemplo (API REST Node/Express) pré-carregado **já com
   vídeo real ligado**, editável em menu de opções, em Editar capítulos.
 - Tutoriais, progresso e histórico de perguntas ficam só no aparelho.

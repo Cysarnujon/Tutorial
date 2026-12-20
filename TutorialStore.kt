@@ -18,6 +18,12 @@ import javax.crypto.spec.GCMParameterSpec
 object TutorialStore {
     private const val PREFS = "tutorialai"
 
+    // Salvar serializava a árvore inteira (211+ aulas) na thread
+    // principal a cada toque. Agora a escrita roda numa fila única fora
+    // da tela, na ordem dos pedidos, com cópia do que foi salvo: nada se
+    // perde e a tela não trava esperando JSON.
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     fun loadTutorials(ctx: Context): MutableList<Tutorial> {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tutorials", null)
         if (raw.isNullOrEmpty()) return mutableListOf(TutorialLogic.sampleTutorial())
@@ -57,6 +63,12 @@ object TutorialStore {
     }
 
     fun saveTutorials(ctx: Context, list: List<Tutorial>) {
+        val snapshot = list.toList()
+        val appCtx = ctx.applicationContext
+        io.execute { saveTutorialsNow(appCtx, snapshot) }
+    }
+
+    private fun saveTutorialsNow(ctx: Context, list: List<Tutorial>) {
         val arr = JSONArray()
         for (t in list) {
             val o = JSONObject().put("id", t.id).put("title", t.title).put("videoId", t.videoId)
@@ -177,6 +189,12 @@ object TutorialStore {
     }
 
     fun saveAiPlans(ctx: Context, plans: List<CoursePlan>) {
+        val snapshot = plans.toList()
+        val appCtx = ctx.applicationContext
+        io.execute { saveAiPlansNow(appCtx, snapshot) }
+    }
+
+    private fun saveAiPlansNow(ctx: Context, plans: List<CoursePlan>) {
         val arr = JSONArray()
         for (p in plans) {
             val ba = JSONArray()
@@ -361,6 +379,25 @@ object AiClient {
             else askGemini(key, prompt, 16384, 120000)
         return AiLogic.parseRecognition(text)
             ?: throw RuntimeException("A IA não retornou tópicos utilizáveis. Tente de novo.")
+    }
+
+    /** Conversa livre com a IA (ícone de IA). Bloqueante; fora da thread principal. */
+    fun chat(provider: String, key: String, prompt: String): String =
+        if (provider == "nvidia") askNvidia(key, prompt) else askGemini(key, prompt)
+
+    /**
+     * IA mapeia a categoria principal do início ao fim: árvore completa
+     * do campo, sem buraco, podendo passar de 100 aulas. Bloqueante;
+     * fora da thread principal. Lança com mensagem honesta e curta.
+     */
+    fun mapCategory(provider: String, key: String, category: String,
+                    existingPlan: CoursePlan? = null): CoursePlan {
+        val prompt = AiAssistantLogic.buildCategoryPrompt(category, existingPlan)
+        val text = if (provider == "nvidia") askNvidia(key, prompt, 16384, 120000)
+            else askGemini(key, prompt, 16384, 120000)
+        return AiAssistantLogic.parseCategoryPlan(text, category)
+            ?: throw RuntimeException(
+                "A IA não retornou um mapeamento utilizável. Tente de novo.")
     }
 
     /** Gera tópicos/passos para uma pesquisa sem vídeo. Bloqueante; fora da thread principal. */

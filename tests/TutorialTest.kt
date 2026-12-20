@@ -879,4 +879,78 @@ class TutorialTest {
         assertTrue(CourseLogic.genericPlan("Violão").modules
             .sumOf { it.lessons.size } >= 30)
     }
+
+    @Test fun treeIsCachedAndFastToRebuild() {
+        // Performance: montar os cursos de novo com os mesmos dados reusa
+        // o resultado guardado (mesma instância), sem remontar a árvore.
+        val fl = Tutorial("cache-fl", "Ritmo e Divisão de Tempo (Tutorial FL Studio #5)",
+            "abc12345678", listOf(TutorialChapter("Início", 0)), topic = "bom FL Studio")
+        val tutorials = listOf(fl, TutorialLogic.sampleTutorial())
+        val first = CourseLogic.buildCourses(tutorials, emptyList())
+        val second = CourseLogic.buildCourses(tutorials, emptyList())
+        assertSame(first, second)
+        // Normalização sem regex: acento some, palavra inteira casa.
+        assertEquals("producao musical", TutorialLogic.normalize("Produção Musical"))
+        assertTrue(TutorialLogic.containsPhrase("aula de mixagem no fl", "mixagem"))
+        assertFalse(TutorialLogic.containsPhrase("sequencia ritmica", "eq"))
+        // Vídeo novo invalida o cache e aparece, sem perder o que existia.
+        val more = tutorials + Tutorial("cache-novo", "Mixagem de voz no FL Studio",
+            "def12345678", listOf(TutorialChapter("Início", 0)), topic = "FL Studio")
+        val third = CourseLogic.buildCourses(more, emptyList())
+        assertNotSame(first, third)
+        assertEquals(2, third.first { it.title == "Música" }.savedCount)
+    }
+
+    @Test fun categoryMappingPromptAndParser() {
+        // Mapeamento da categoria principal do início ao fim.
+        val prompt = AiAssistantLogic.buildCategoryPrompt("Música")
+        assertTrue(prompt.contains("MAPEAMENTO COMPLETO"))
+        assertTrue(prompt.contains("do início ao fim"))
+        assertTrue(prompt.contains("primeiro fundamento"))
+        assertTrue(prompt.contains("mais avançado"))
+        assertTrue(prompt.contains("100"))
+        val plan = AiAssistantLogic.parseCategoryPlan("""
+            CURSO: Música
+            ESTRUTURA:
+            - Produção Musical > DAWs > FL Studio > Primeiros passos: Instalar e configurar; Conhecer a interface
+            - Produção Musical > DAWs > FL Studio > Ritmo e batida: Ritmo e divisão de tempo; Montar a batida
+            - Home Studio > Equipamentos: Interface e microfone; Monitores de áudio
+            - Teoria musical > Fundamentos: Notas e escalas; Acordes
+        """.trimIndent(), "Música")!!
+        assertEquals("Música", plan.title)
+        assertTrue(plan.modules.sumOf { it.lessons.size } >= 8)
+        assertTrue(CourseLogic.branchTitles(plan).contains("Home Studio"))
+        assertTrue(CourseLogic.branchTitles(plan).contains("FL Studio"))
+        assertNull(AiAssistantLogic.parseCategoryPlan("sem estrutura nenhuma", ""))
+    }
+
+    @Test fun aiAssistantActionsAreParsedAndExecuted() {
+        // Ícone de IA: pedir para ela fazer coisas no app.
+        val map = AiAssistantLogic.parseAssistantReply("""
+            ACAO: mapear
+            ALVO: música
+            RESPOSTA: Vou mapear a categoria música do início ao fim.
+        """.trimIndent())
+        assertEquals(AiAction.MapCategory("música"), map.action)
+        assertTrue(map.answer.contains("mapear"))
+        assertEquals(AiAction.GenerateTopics, AiAssistantLogic.parseAssistantReply(
+            "ACAO: gerar_topicos\nALVO:\nRESPOSTA: Gerando.").action)
+        assertEquals(AiAction.Open("mixagem"), AiAssistantLogic.parseAssistantReply(
+            "ACAO: abrir\nALVO: mixagem\nRESPOSTA: Achando.").action)
+        assertEquals(AiAction.None, AiAssistantLogic.parseAssistantReply(
+            "O céu é azul por causa da dispersão da luz.").action)
+        // Pedido claro reconhecido localmente (reserva).
+        assertEquals(AiAction.MapCategory("música"),
+            AiAssistantLogic.localAction("mapeia a categoria música"))
+        assertEquals(AiAction.MapCategory("violão"),
+            AiAssistantLogic.localAction("monta um curso de violão"))
+        assertEquals(AiAction.GenerateTopics,
+            AiAssistantLogic.localAction("gera os tópicos desse vídeo"))
+        assertEquals(AiAction.Open("mixagem"),
+            AiAssistantLogic.localAction("acha a aula de mixagem"))
+        assertNull(AiAssistantLogic.localAction("por que o céu é azul?"))
+        val prompt = AiAssistantLogic.buildAssistantPrompt("mapeia a categoria música")
+        assertTrue(prompt.contains("ACAO:"))
+        assertTrue(prompt.contains("mapear uma categoria"))
+    }
 }
