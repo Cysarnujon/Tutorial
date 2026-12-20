@@ -179,7 +179,8 @@ class MainActivity : Activity() {
         root.addView(topBar(home = true))
 
         val center = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            // Bloco centralizado verticalmente entre o topo e a barra de pesquisa.
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setPadding(dp(24), dp(10), dp(24), dp(10))
         }
         // Robô azul redondo desenhado em Canvas, com brilho e sparkles.
@@ -222,7 +223,9 @@ class MainActivity : Activity() {
                 .apply { topMargin = dp(20) }
         }
         center.addView(homeStatus)
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false; isFillViewport = true
+        }
         scroll.addView(center)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
